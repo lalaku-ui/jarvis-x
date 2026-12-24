@@ -3,6 +3,7 @@ import { gsap } from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import type { User, Auth } from 'firebase/auth';
 import type { ReactorProps } from './Reactor3D';
+import ErrorBoundary from './ErrorBoundary';
 import FogBackground from './FogBackground';
 
 gsap.registerPlugin(ScrollTrigger);
@@ -18,10 +19,15 @@ const authConfigured = Object.values(firebaseConfig).every(Boolean);
 let firebaseAuthPromise: Promise<Auth | null> | null = null;
 async function getFirebaseAuth() {
   if (!authConfigured) return null;
-  firebaseAuthPromise ??= Promise.all([import('firebase/app'), import('firebase/auth')]).then(([appSdk, authSdk]) => {
-    const app = appSdk.getApps()[0] ?? appSdk.initializeApp(firebaseConfig);
-    return authSdk.getAuth(app);
-  });
+  firebaseAuthPromise ??= Promise.all([import('firebase/app'), import('firebase/auth')])
+    .then(([appSdk, authSdk]) => {
+      const app = appSdk.getApps()[0] ?? appSdk.initializeApp(firebaseConfig);
+      return authSdk.getAuth(app);
+    })
+    .catch((error: unknown) => {
+      firebaseAuthPromise = null;
+      throw error;
+    });
   return firebaseAuthPromise;
 }
 
@@ -69,7 +75,13 @@ function Reactor(props: ReactorProps) {
   }, []);
   return (
     <div ref={container} className="reactor-lazy-slot">
-      {inView ? <Suspense fallback={<div className="fallback-reactor"><span /><span /><span /></div>}><Reactor3D {...props} /></Suspense> : <div className="fallback-reactor"><span /><span /><span /></div>}
+      {inView ? (
+        <ErrorBoundary fallback={<div className="fallback-reactor" role="status">3D view unavailable. Use pointer or touch controls.</div>}>
+          <Suspense fallback={<div className="fallback-reactor"><span /><span /><span /></div>}>
+            <Reactor3D {...props} />
+          </Suspense>
+        </ErrorBoundary>
+      ) : <div className="fallback-reactor"><span /><span /><span /></div>}
     </div>
   );
 }
@@ -93,6 +105,10 @@ function App() {
   const [eyeClosed, setEyeClosed] = useState(false);
   const [message, setMessage] = useState('');
   const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(!authConfigured);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [navigationBusy, setNavigationBusy] = useState(false);
+  const [cameraError, setCameraError] = useState('');
   const [exploded, setExploded] = useState(false);
   const [cameraOn, setCameraOn] = useState(false);
   const [handStatus, setHandStatus] = useState('CAMERA OFF');
@@ -106,7 +122,31 @@ function App() {
   const handsRef = useRef({ x: 0.5, y: 0.5, pinching: false, spread: 0 });
 
   const goDashboard = useCallback(() => {
-    document.getElementById('dashboard')?.scrollIntoView({ behavior: 'smooth' });
+    const dashboard = document.getElementById('dashboard');
+    if (!dashboard) {
+      setMessage('The dashboard section could not be found. Reload the page and try again.');
+      return;
+    }
+    setNavigationBusy(true);
+    try {
+      gsap.killTweensOf(dashboard);
+      gsap.set(dashboard, { autoAlpha: 1, y: 0 });
+      ScrollTrigger.refresh();
+    } catch (error) {
+      console.error('Dashboard transition animation failed.', error);
+      dashboard.style.opacity = '1';
+      dashboard.style.visibility = 'visible';
+      dashboard.style.transform = 'none';
+    }
+    dashboard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    window.setTimeout(() => {
+      setNavigationBusy(false);
+      try {
+        ScrollTrigger.refresh();
+      } catch (error) {
+        console.error('Dashboard scroll position could not be refreshed.', error);
+      }
+    }, 900);
     speakWelcome();
   }, []);
 
@@ -115,35 +155,50 @@ function App() {
     let unsubscribe: (() => void) | undefined;
     let disposed = false;
     void getFirebaseAuth().then(async (auth) => {
-      if (!auth || disposed) return;
+      if (disposed) return;
+      if (!auth) {
+        setAuthReady(true);
+        return;
+      }
       const authSdk = await import('firebase/auth');
       await authSdk.setPersistence(auth, authSdk.browserLocalPersistence);
-      if (!disposed) unsubscribe = auth.onAuthStateChanged((nextUser) => setUser(nextUser));
+      if (!disposed) unsubscribe = auth.onAuthStateChanged((nextUser) => {
+        setUser(nextUser);
+        setAuthReady(true);
+      });
     }).catch((error: unknown) => {
+      if (disposed) return;
       setMessage(error instanceof Error ? error.message : 'Authentication could not initialize.');
+      setAuthReady(true);
     });
     return () => { disposed = true; unsubscribe?.(); };
   }, []);
 
   useEffect(() => {
-    const sections = gsap.utils.toArray<HTMLElement>('.reveal');
-    sections.forEach((section) => {
-      gsap.fromTo(section, { opacity: 0.25, y: 34 }, {
-        opacity: 1, y: 0, duration: 0.8, ease: 'power2.out',
-        scrollTrigger: { trigger: section, start: 'top 88%', once: true },
+    const context = gsap.context(() => {
+      const sections = gsap.utils.toArray<HTMLElement>('.reveal');
+      sections.forEach((section) => {
+        gsap.fromTo(section, { autoAlpha: 0.35, y: 30 }, {
+          autoAlpha: 1, y: 0, duration: 0.8, ease: 'power2.out',
+          clearProps: 'opacity,visibility,transform',
+          scrollTrigger: { trigger: section, start: 'top 92%', once: true, invalidateOnRefresh: true },
+        });
+      });
+      ScrollTrigger.create({
+        trigger: '#reactor',
+        start: 'top 70%',
+        end: 'bottom 38%',
+        onEnter: () => setExploded(true),
+        onLeaveBack: () => setExploded(false),
+        onLeave: () => setExploded(false),
+        onEnterBack: () => setExploded(true),
       });
     });
-    ScrollTrigger.refresh();
-    const reactorTrigger = ScrollTrigger.create({
-      trigger: '#reactor',
-      start: 'top 70%',
-      end: 'bottom 38%',
-      onEnter: () => setExploded(true),
-      onLeaveBack: () => setExploded(false),
-      onLeave: () => setExploded(false),
-      onEnterBack: () => setExploded(true),
-    });
-    return () => { reactorTrigger.kill(); ScrollTrigger.getAll().forEach((trigger) => trigger.kill()); };
+    const refreshFrame = requestAnimationFrame(() => ScrollTrigger.refresh());
+    return () => {
+      cancelAnimationFrame(refreshFrame);
+      context.revert();
+    };
   }, []);
 
   useEffect(() => {
@@ -225,7 +280,7 @@ function App() {
         detect();
       } catch (error) {
         const detail = error instanceof Error ? error.message : 'Camera could not start.';
-        setMessage(detail);
+        setCameraError(detail);
         setCameraOn(false);
       }
     };
@@ -256,7 +311,9 @@ function App() {
   const handleAuth = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setMessage('');
+    setAuthBusy(true);
     try {
+      if (!authReady) throw new Error('Authentication is still initializing. Please try again in a moment.');
       const auth = await getFirebaseAuth();
       if (!auth) {
         setMessage('Secure sign-in is not configured yet. Add Firebase settings using .env.example; the public demo remains available below.');
@@ -266,21 +323,33 @@ function App() {
         if (!nickname.trim()) throw new Error('Choose a nickname to continue.');
         const authSdk = await import('firebase/auth');
         const credential = await authSdk.createUserWithEmailAndPassword(auth, email, password);
-        await authSdk.updateProfile(credential.user, { displayName: nickname.trim() });
         setUser(credential.user);
+        goDashboard();
+        try {
+          await authSdk.updateProfile(credential.user, { displayName: nickname.trim() });
+          setUser(credential.user);
+          setMessage('');
+        } catch (error) {
+          setMessage(error instanceof Error ? error.message : 'Account created, but the nickname could not be saved.');
+        }
       } else {
         const authSdk = await import('firebase/auth');
         const credential = await authSdk.signInWithEmailAndPassword(auth, email, password);
         setUser(credential.user);
+        goDashboard();
       }
-      goDashboard();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Authentication failed. Please try again.');
+    } finally {
+      setAuthBusy(false);
     }
   };
 
   const googleLogin = async () => {
+    setMessage('');
+    setAuthBusy(true);
     try {
+      if (!authReady) throw new Error('Authentication is still initializing. Please try again in a moment.');
       const auth = await getFirebaseAuth();
       if (!auth) {
         setMessage('Google sign-in is not configured. Add Firebase settings and enable Google Authentication to continue.');
@@ -292,24 +361,31 @@ function App() {
       goDashboard();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Google sign-in failed.');
+    } finally {
+      setAuthBusy(false);
     }
   };
 
   const toggleCamera = () => {
     if (!navigator.mediaDevices?.getUserMedia) {
-      setMessage('Camera access is not available in this browser. Mouse and touch controls still work.');
+      setCameraError('Camera access is not available in this browser. Mouse and touch controls still work.');
       return;
     }
+    setCameraError('');
     setCameraOn((active) => !active);
   };
 
   const signOut = async () => {
-    const auth = await getFirebaseAuth();
-    if (auth) {
-      const authSdk = await import('firebase/auth');
-      await authSdk.signOut(auth);
+    try {
+      const auth = await getFirebaseAuth();
+      if (auth) {
+        const authSdk = await import('firebase/auth');
+        await authSdk.signOut(auth);
+      }
+      setUser(null);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Sign-out failed. Please try again.');
     }
-    setUser(null);
   };
 
   return (
@@ -358,26 +434,27 @@ function App() {
           {!user ? (
             <>
               <p className="panel-subtitle">Sign in to personalize your experience.</p>
-              <button className="google-button" type="button" onClick={() => void googleLogin()}><GoogleMark /> Continue with Google</button>
+              <button className="google-button" type="button" onClick={() => void googleLogin()} disabled={authBusy || !authReady} aria-busy={authBusy}><GoogleMark /> {authBusy ? 'Connecting securely…' : !authReady ? 'Initializing secure sign-in…' : 'Continue with Google'}</button>
               <div className="divider"><span /> OR WITH EMAIL <span /></div>
               <form onSubmit={(event) => void handleAuth(event)} className="auth-form">
                 {isSignup && <label>YOUR NICKNAME<input onFocus={() => setEyeClosed(true)} onBlur={() => setEyeClosed(false)} autoComplete="nickname" value={nickname} onChange={(event) => setNickname(event.target.value)} placeholder="How should I address you?" maxLength={40} required /></label>}
                 <label>EMAIL ADDRESS<input onFocus={() => setEyeClosed(true)} onBlur={() => setEyeClosed(false)} type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" required /></label>
                 <label>ACCOUNT PASSWORD<input onFocus={() => setEyeClosed(true)} onBlur={() => setEyeClosed(false)} type="password" autoComplete={isSignup ? 'new-password' : 'current-password'} value={password} onChange={(event) => setPassword(event.target.value)} placeholder={isSignup ? 'At least 6 characters' : 'Your password'} minLength={6} required /></label>
-                <button className="button button-primary auth-submit" type="submit">{isSignup ? 'CREATE ACCOUNT' : 'SIGN IN'} <span>→</span></button>
+                <button className="button button-primary auth-submit" type="submit" disabled={authBusy || !authReady} aria-busy={authBusy}>{authBusy ? <><span className="loading-spinner" /> CONNECTING…</> : !authReady ? 'INITIALIZING…' : isSignup ? 'CREATE ACCOUNT' : 'SIGN IN'} {!authBusy && <span>→</span>}</button>
               </form>
               <p className="auth-toggle">{isSignup ? 'Already have an account?' : 'New to JARVIS X?'} <button type="button" onClick={() => { setIsSignup(!isSignup); setMessage(''); }}>{isSignup ? 'Sign in' : 'Create an account'}</button></p>
-              <button className="demo-link" type="button" onClick={goDashboard}>EXPLORE THE PUBLIC DEMO <span>↗</span></button>
+              <button className="demo-link" type="button" onClick={goDashboard} disabled={navigationBusy}>{navigationBusy ? 'OPENING INTERFACE…' : 'EXPLORE THE PUBLIC DEMO'} <span>{navigationBusy ? <span className="loading-spinner" /> : '↗'}</span></button>
               {!authConfigured && <div className="config-note">AUTH SETUP REQUIRED FOR ACCOUNT ACCESS</div>}
             </>
           ) : (
             <div className="signed-in">
               <p className="panel-subtitle">{user.email}</p>
-              <button className="button button-primary auth-submit" type="button" onClick={goDashboard}>ENTER INTERFACE <span>→</span></button>
+              <button className="button button-primary auth-submit" type="button" onClick={goDashboard} disabled={navigationBusy} aria-busy={navigationBusy}>{navigationBusy ? <><span className="loading-spinner" /> OPENING…</> : <>ENTER INTERFACE <span>→</span></>}</button>
               <button className="text-link" onClick={() => void signOut()}>SIGN OUT</button>
             </div>
           )}
-          {message && <p className="feedback" role="status">{message}</p>}
+          {message && <p className="feedback" role="alert">{message}</p>}
+          {navigationBusy && <p className="transition-status" role="status"><span className="loading-spinner" /> OPENING THE SYSTEM DASHBOARD…</p>}
         </div>
         <div className="hero-index">FIG. 001 <span>JARVIS X / INTERFACE</span></div>
       </section>
@@ -406,6 +483,7 @@ function App() {
             <p className="privacy-note">Camera access is optional. Hand tracking runs in your browser; video is not uploaded.</p>
             <button className="sound-button" type="button" onClick={speakWelcome}>▶ &nbsp; PLAY SYSTEM GREETING</button>
             {cameraOn && <button className="camera-disable" onClick={() => setCameraOn(false)}>TURN CAMERA OFF</button>}
+            {cameraError && <p className="feedback camera-feedback" role="alert">{cameraError}</p>}
           </aside>
         </div>
         <div className="dashboard-footer"><span><i className="status-light" /> {cameraOn ? handStatus : user ? `AUTHENTICATED · ${user.displayName || user.email}` : 'DEMO SESSION · PUBLIC ACCESS'}</span><span>VERIFIED FEATURES: 3D VIEW · HAND TRACKING · SPEECH</span></div>
