@@ -1,6 +1,6 @@
 # JARVIS X
 
-A cinematic, responsive JARVIS-inspired interface: animated shader fog, an interactive Three.js arc-reactor concept, optional local hand tracking, Firebase sign-in hooks, and browser speech synthesis. The public landing page and demo work without authentication.
+A cinematic, responsive JARVIS X browser experience with animated GLSL fog, an interactive procedural Three.js reactor, optional local MediaPipe hand tracking, and browser speech synthesis. It opens directly without registration, sign-in, passwords, or Firebase.
 
 ## Development
 
@@ -14,28 +14,13 @@ npm run build
 npm run preview
 ```
 
-## Authentication configuration
-
-The public demo works without Firebase. To enable real Google OAuth and email/password accounts:
-
-1. At `console.firebase.google.com`, create a Firebase project and choose **Add app → Web** in Project settings → General.
-2. Open **Build → Authentication → Get started → Sign-in method**, enable **Google** (choose a support email) and **Email/Password**, and save each provider.
-3. In **Authentication → Settings → Authorized domains**, add `lalaku-ui.github.io` (the hostname only; do not include `https://` or `/jarvis-x/`). Add `localhost` for development if it is not already present.
-4. In **Project settings → General → Your apps → SDK setup and configuration**, copy the web app's `apiKey`, `authDomain`, `projectId`, and `appId`. Copy `.env.example` to `.env.local` and set those four values locally, then restart Vite.
-5. In the GitHub repository, open **Settings → Secrets and variables → Actions → Variables** and create `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, and `VITE_FIREBASE_APP_ID` with those matching values. Push or rerun **Deploy to GitHub Pages** to publish them into the static client bundle.
-6. In Google Cloud Console, confirm the Firebase-managed OAuth client has the GitHub Pages hostname listed in its authorized JavaScript origins if prompted by the OAuth setup.
-
-These are public browser-app identifiers, not private credentials. Restrict the API key by website referrer and the APIs you use. Never add Firebase Admin SDK service-account keys or private OAuth client secrets to browser code or GitHub Actions variables. Firebase Authentication enforces account authentication; configure server-side security rules before storing protected user data.
-
-Email/password authentication uses Firebase Authentication and its persistent browser session. Google sign-in uses Google's OAuth popup; this site never asks for or handles a Google password.
-
-For production builds, set the same `VITE_FIREBASE_*` values as GitHub Actions repository **Variables** (Settings → Secrets and variables → Actions). The values are public client configuration, not admin credentials.
-
 ## Hand tracking and 3D
 
-Select **Enable hand tracking** and grant camera access. MediaPipe loads its runtime and model from public CDNs and processes camera frames in the browser; the video is not uploaded by this app. A pinch moves the hand cursor, and separating two tracked hands expands the reactor. Drag or touch the reactor to rotate it when the camera is off. Camera permission requires localhost or HTTPS. If camera access, WebGL, or model loading is unavailable, the interface reports the issue and mouse/touch remains available.
+The site copies the SIMD and non-SIMD MediaPipe WASM runtime files from the installed `@mediapipe/tasks-vision` package into `public/mediapipe/wasm/` before local development and production builds. This keeps runtime paths same-origin and compatible with the `/jarvis-x/` GitHub Pages base path. The hand-landmarker model is fetched from Google's public MediaPipe model URL after camera permission and requires an internet connection. The app checks the HTTP response before initializing MediaPipe, reports the failure reason, and retries with the CPU delegate if GPU initialization fails. The browser requests camera access only after the user selects **Enable hand tracking**. Frames are processed locally and are not uploaded.
 
-The reactor is an original procedural 3D demonstration model, not an engineering model or a claim about the downloadable JARVIS applications. Its graph shows illustrative demo data.
+Move a hand cursor over the reactor and pinch to grab/rotate it. With two hands visible, moving them apart expands the assembly and moving them closer reassembles it. Drag or touch the reactor for manual 360-degree rotation without a camera. Camera permission requires localhost or HTTPS; pointer and touch remain available if camera, model, or WebGL access fails.
+
+The reactor is an original procedural 3D demonstration model, not an engineering model or a claim about the downloadable JARVIS applications. The on-screen graph is illustrative demo data, not a sensor reading. This website does not control the computer, run an AI assistant, or claim any unverified capabilities of the desktop downloads.
 
 ## GitHub Pages deployment
 
@@ -54,7 +39,7 @@ Desktop downloads link directly to the `v1.0.0` GitHub Release assets. Their SHA
 
 ## Browser and testing notes
 
-The site uses standard WebGL, Pointer Events, `getUserMedia`, Firebase's browser SDK, and Web Speech APIs. Chrome, Edge, Firefox, Safari, Yandex Browser, and mobile support depends on each browser/device's WebGL, camera, and speech implementation. Camera and voice are optional; test on the actual target browsers and devices before release.
+The site uses WebGL 2, Pointer Events, `getUserMedia`, MediaPipe Tasks Vision, and the Web Speech API. WebGL rendering and responsive layout should be checked in Chrome, Edge, Firefox, Safari, Yandex Browser, and on mobile. Camera access, model fetching, and voice availability depend on browser permissions, network policy, operating system, and installed voices; those features are optional. The model host returned HTTP 403 from the development environment during implementation, so successful camera inference still requires verification on a network that can access Google's model host. This project does not claim every browser/device combination has been runtime-tested.
 
 ```sh
 npm run typecheck

@@ -4,15 +4,17 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
+    "prepare:mediapipe": "node scripts/prepare-mediapipe.mjs",
+    "predev": "npm run prepare:mediapipe",
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "prebuild": "npm run prepare:mediapipe",
     "preview": "vite preview",
     "typecheck": "tsc -b --pretty"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^0.10.22",
     "@react-three/fiber": "^9.1.2",
-    "firebase": "^13.5.1",
     "gsap": "^3.13.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",

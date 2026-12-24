@@ -1,35 +1,13 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { gsap } from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
-import type { User, Auth } from 'firebase/auth';
 import type { ReactorProps } from './Reactor3D';
 import ErrorBoundary from './ErrorBoundary';
 import FogBackground from './FogBackground';
 
 gsap.registerPlugin(ScrollTrigger);
 const Reactor3D = lazy(() => import('./Reactor3D'));
-
-const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID,
-};
-const authConfigured = Object.values(firebaseConfig).every(Boolean);
-let firebaseAuthPromise: Promise<Auth | null> | null = null;
-async function getFirebaseAuth() {
-  if (!authConfigured) return null;
-  firebaseAuthPromise ??= Promise.all([import('firebase/app'), import('firebase/auth')])
-    .then(([appSdk, authSdk]) => {
-      const app = appSdk.getApps()[0] ?? appSdk.initializeApp(firebaseConfig);
-      return authSdk.getAuth(app);
-    })
-    .catch((error: unknown) => {
-      firebaseAuthPromise = null;
-      throw error;
-    });
-  return firebaseAuthPromise;
-}
+const handLandmarkerModel = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 
 function Eye({ closed = false }: { closed?: boolean }) {
   const eyeRef = useRef<HTMLDivElement>(null);
@@ -45,7 +23,8 @@ function Eye({ closed = false }: { closed?: boolean }) {
     };
     const onPointer = (event: PointerEvent) => move(event.clientX, event.clientY);
     const onGesture = (event: Event) => {
-      const point = (event as CustomEvent<{ x: number; y: number }>).detail;
+      const point = (event as CustomEvent<{ x: number; y: number; hands?: number }>).detail;
+      if (point.hands === 0) return;
       move(point.x, point.y);
     };
     window.addEventListener('pointermove', onPointer);
@@ -168,21 +147,14 @@ function endFogTransition() {
 }
 
 function App() {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [nickname, setNickname] = useState('');
-  const [isSignup, setIsSignup] = useState(true);
-  const [message, setMessage] = useState('');
-  const [user, setUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(!authConfigured);
-  const [authBusy, setAuthBusy] = useState(false);
   const [navigationBusy, setNavigationBusy] = useState(false);
   const [cameraError, setCameraError] = useState('');
   const [exploded, setExploded] = useState(false);
   const [cameraOn, setCameraOn] = useState(false);
+  const [cameraBusy, setCameraBusy] = useState(false);
   const [handStatus, setHandStatus] = useState('CAMERA OFF');
   const [isDragging, setIsDragging] = useState(false);
-  const [credentialFocused, setCredentialFocused] = useState(false);
+  const [navigationError, setNavigationError] = useState('');
   const videoRef = useRef<HTMLVideoElement>(null);
   const landmarkerRef = useRef<import('@mediapipe/tasks-vision').HandLandmarker | null>(null);
   const animationRef = useRef<number>(0);
@@ -191,14 +163,24 @@ function App() {
   const cursorRef = useRef<HTMLDivElement>(null);
   const gestureCursorRef = useRef<HTMLDivElement>(null);
   const handSeenRef = useRef(false);
-  const handsRef = useRef({ x: 0.5, y: 0.5, pinching: false, spread: 0, neutralSpread: 0, expanded: false });
+  const handStatusRef = useRef('CAMERA OFF');
+  const handsRef = useRef({
+    x: 0.5,
+    y: 0.5,
+    pinching: false,
+    neutralSpread: 0,
+    expanded: false,
+  });
 
   const goDashboard = useCallback(() => {
     const dashboard = document.getElementById('dashboard');
     if (!dashboard) {
-      setMessage('The dashboard section could not be found. Reload the page and try again.');
+      const error = new Error('The dashboard section could not be found.');
+      console.error(error.message, error);
+      setNavigationError('The dashboard could not be opened. Reload the page and try again.');
       return;
     }
+    setNavigationError('');
     setNavigationBusy(true);
     beginFogTransition();
     try {
@@ -231,61 +213,14 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (!authConfigured) return undefined;
-    let unsubscribe: (() => void) | undefined;
-    let disposed = false;
-    void getFirebaseAuth().then(async (auth) => {
-      if (disposed) return;
-      if (!auth) {
-        setAuthReady(true);
-        return;
-      }
-      const authSdk = await import('firebase/auth');
-      await authSdk.setPersistence(auth, authSdk.browserLocalPersistence);
-      if (!disposed) unsubscribe = auth.onAuthStateChanged((nextUser) => {
-        setUser(nextUser);
-        setAuthReady(true);
-      });
-    }).catch((error: unknown) => {
-      if (disposed) return;
-      setMessage(error instanceof Error ? error.message : 'Authentication could not initialize.');
-      setAuthReady(true);
-    });
-    return () => { disposed = true; unsubscribe?.(); };
-  }, []);
-
-  useEffect(() => {
     const context = gsap.context(() => {
       const sections = gsap.utils.toArray<HTMLElement>('.reveal');
       sections.forEach((section) => {
-        const opening = section.classList.contains('auth-panel');
         gsap.fromTo(section, { autoAlpha: 0.35, y: 30 }, {
           autoAlpha: 1, y: 0, duration: 0.8, ease: 'power2.out',
           clearProps: 'opacity,visibility,transform',
           scrollTrigger: { trigger: section, start: 'top 92%', once: true, invalidateOnRefresh: true },
         });
-        if (opening) {
-          gsap.fromTo(section, { clipPath: 'inset(0 0 88% 0)', scale: 0.985 }, {
-            clipPath: 'inset(0 0 0% 0)',
-            scale: 1,
-            duration: 1.15,
-            ease: 'power3.out',
-            scrollTrigger: { trigger: section, start: 'top 90%', once: true },
-          });
-          gsap.fromTo(section.querySelectorAll('.auth-form label, .google-button, .divider, .auth-submit, .auth-toggle, .demo-link'),
-            { autoAlpha: 0, y: 9 },
-            {
-              autoAlpha: 1,
-              y: 0,
-              duration: 0.46,
-              stagger: 0.065,
-              delay: 0.32,
-              ease: 'power2.out',
-              clearProps: 'opacity,visibility,transform',
-              scrollTrigger: { trigger: section, start: 'top 90%', once: true },
-            },
-          );
-        }
       });
       ScrollTrigger.create({
         trigger: '#reactor',
@@ -305,39 +240,31 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (!user) return undefined;
-    const entrance = gsap.fromTo('.signed-in', { autoAlpha: 0, y: 12 }, {
-      autoAlpha: 1, y: 0, duration: 0.45, ease: 'power2.out', clearProps: 'opacity,visibility,transform',
-    });
-    return () => { entrance.kill(); };
-  }, [user]);
-
-  useEffect(() => {
     if (!cameraOn) return undefined;
     let stopped = false;
+    const modelRequest = new AbortController();
     const run = async () => {
       try {
         trackingOnCpuRef.current = false;
-        streamRef.current = await navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
-        });
-        if (stopped || !videoRef.current) {
-          streamRef.current.getTracks().forEach((track) => track.stop());
-          streamRef.current = null;
-          return;
-        }
-        setHandStatus('LOADING LOCAL HAND TRACKING MODEL');
-        videoRef.current.srcObject = streamRef.current;
-        await videoRef.current.play();
-        if (stopped) {
-          streamRef.current.getTracks().forEach((track) => track.stop());
-          return;
-        }
+        handSeenRef.current = false;
+        setHandStatus('LOADING HAND TRACKING MODEL');
         const visionSdk = await import('@mediapipe/tasks-vision');
         const vision = await visionSdk.FilesetResolver.forVisionTasks(
-          'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/wasm',
+          new URL(`${import.meta.env.BASE_URL}mediapipe/wasm/`, window.location.href).toString(),
         );
+        handStatusRef.current = 'DOWNLOADING HAND TRACKING MODEL';
+        setHandStatus(handStatusRef.current);
+        const modelResponse = await fetch(handLandmarkerModel, {
+          mode: 'cors',
+          signal: modelRequest.signal,
+        });
+        if (!modelResponse.ok) {
+          throw new Error(`Hand model request failed with HTTP ${modelResponse.status}.`);
+        }
+        const modelBytes = new Uint8Array(await modelResponse.arrayBuffer());
+        if (modelBytes.byteLength < 1024) {
+          throw new Error(`Hand model response is unexpectedly small (${modelBytes.byteLength} bytes).`);
+        }
         const handOptions = {
           runningMode: 'VIDEO' as const,
           numHands: 2,
@@ -348,39 +275,49 @@ function App() {
           landmarkerRef.current = await visionSdk.HandLandmarker.createFromOptions(vision, {
             ...handOptions,
             baseOptions: {
-              modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+              modelAssetBuffer: new Uint8Array(modelBytes),
               delegate: 'GPU',
             },
           });
         } catch (error) {
-          console.info('MediaPipe GPU delegate unavailable; falling back to CPU processing.', error);
+          if (stopped) return;
+          console.warn('MediaPipe GPU delegate initialization failed; retrying with CPU.', error);
           trackingOnCpuRef.current = true;
           landmarkerRef.current = await visionSdk.HandLandmarker.createFromOptions(vision, {
             ...handOptions,
             baseOptions: {
-              modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+              modelAssetBuffer: new Uint8Array(modelBytes),
               delegate: 'CPU',
             },
           });
-          setHandStatus('CPU TRACKING · REDUCED PERFORMANCE');
         }
         if (stopped) {
-          landmarkerRef.current.close();
+          landmarkerRef.current?.close();
           landmarkerRef.current = null;
-          streamRef.current?.getTracks().forEach((track) => track.stop());
-          streamRef.current = null;
           return;
         }
-        let lastFrameAt = 0;
+        let lastVideoTime = -1;
+        let lastTimestamp = 0;
+        let lastSpreadChange = 0;
+        const reportStatus = (status: string) => {
+          const next = trackingOnCpuRef.current ? `${status} · CPU` : status;
+          if (handStatusRef.current !== next) {
+            handStatusRef.current = next;
+            setHandStatus(next);
+          }
+        };
         const detect = (frameAt: number) => {
           if (stopped || !videoRef.current || !landmarkerRef.current) return;
-          if (frameAt - lastFrameAt < 33) {
+          if (videoRef.current.readyState < HTMLMediaElement.HAVE_CURRENT_DATA ||
+              videoRef.current.currentTime === lastVideoTime) {
             animationRef.current = requestAnimationFrame(detect);
             return;
           }
-          lastFrameAt = frameAt;
+          lastVideoTime = videoRef.current.currentTime;
           try {
-            const result = landmarkerRef.current.detectForVideo(videoRef.current, frameAt);
+            const timestamp = Math.max(frameAt, lastTimestamp + 1);
+            lastTimestamp = timestamp;
+            const result = landmarkerRef.current.detectForVideo(videoRef.current, timestamp);
             const hands = result.landmarks;
             if (hands.length) {
               const first = hands[0];
@@ -399,23 +336,27 @@ function App() {
               const point = { x: handsRef.current.x, y: handsRef.current.y };
               const wasPinching = handsRef.current.pinching;
               handsRef.current.pinching = pinching;
+              let spread = 0;
               if (hands.length > 1) {
                 const second = hands[1];
-                const distance = Math.hypot(first[9].x - second[9].x, first[9].y - second[9].y);
-                if (handsRef.current.neutralSpread === 0) handsRef.current.neutralSpread = distance;
-                const spreadFromStart = distance - handsRef.current.neutralSpread;
-                if (spreadFromStart > 0.16) handsRef.current.expanded = true;
-                if (spreadFromStart < 0.08) handsRef.current.expanded = false;
-                setExploded(handsRef.current.expanded);
-                const status = handsRef.current.expanded ? 'TWO-HAND EXPANSION' : 'TWO HANDS · TRACKING';
-                setHandStatus(trackingOnCpuRef.current ? `${status} · CPU` : status);
+                spread = Math.hypot(first[9].x - second[9].x, first[9].y - second[9].y);
+                if (handsRef.current.neutralSpread === 0) handsRef.current.neutralSpread = spread;
+                const spreadFromStart = spread - handsRef.current.neutralSpread;
+                const wasExpanded = handsRef.current.expanded;
+                if (spreadFromStart > 0.12) handsRef.current.expanded = true;
+                if (spreadFromStart < 0.055) handsRef.current.expanded = false;
+                if (handsRef.current.expanded !== wasExpanded) {
+                  setExploded(handsRef.current.expanded);
+                }
+                if (frameAt - lastSpreadChange > 80) {
+                  lastSpreadChange = frameAt;
+                  reportStatus(handsRef.current.expanded ? 'TWO-HAND EXPANSION' : 'TWO HANDS · TRACKING');
+                }
               } else {
                 handsRef.current.neutralSpread = 0;
+                if (handsRef.current.expanded) setExploded(false);
                 handsRef.current.expanded = false;
-                handSeenRef.current = false;
-                setExploded(false);
-                const status = pinching ? 'PINCH · GRAB' : 'HAND TRACKING';
-                setHandStatus(trackingOnCpuRef.current ? `${status} · CPU` : status);
+                reportStatus(pinching ? 'PINCH · GRAB' : 'HAND TRACKING');
               }
               for (const cursor of [cursorRef.current, gestureCursorRef.current]) {
                 if (cursor) {
@@ -424,7 +365,9 @@ function App() {
                   cursor.style.opacity = '1';
                 }
               }
-              window.dispatchEvent(new CustomEvent('jarvis-gesture', { detail: { ...point, pinching } }));
+              window.dispatchEvent(new CustomEvent('jarvis-gesture', {
+                detail: { ...point, pinching, hands: hands.length, spread },
+              }));
               if (pinching !== wasPinching) {
                 setIsDragging(pinching);
                 if (pinching) {
@@ -435,57 +378,66 @@ function App() {
             } else {
               if (cursorRef.current) cursorRef.current.style.opacity = '0';
               if (gestureCursorRef.current) gestureCursorRef.current.style.opacity = '0';
-              window.dispatchEvent(new CustomEvent('jarvis-gesture', { detail: { x: 0, y: 0, pinching: false } }));
+              window.dispatchEvent(new CustomEvent('jarvis-gesture', { detail: { x: 0, y: 0, pinching: false, hands: 0 } }));
               if (handsRef.current.pinching) setIsDragging(false);
               handsRef.current.pinching = false;
               handsRef.current.neutralSpread = 0;
+              if (handsRef.current.expanded) setExploded(false);
               handsRef.current.expanded = false;
-              setExploded(false);
-              setHandStatus(trackingOnCpuRef.current ? 'SHOW YOUR HAND · CPU MODE' : 'SHOW YOUR HAND');
+              handSeenRef.current = false;
+              reportStatus('SHOW YOUR HAND');
             }
           } catch (error) {
+            if (stopped) return;
             console.error('Local hand tracking frame failed.', error);
-            setCameraError('Hand tracking stopped unexpectedly. Turn it off and try again; mouse and touch still work.');
+            const reason = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+            setCameraError(`Hand tracking failed while processing a camera frame (${reason}). Turn the camera off and retry.`);
             setCameraOn(false);
             return;
           }
           animationRef.current = requestAnimationFrame(detect);
         };
-        setHandStatus(trackingOnCpuRef.current ? 'SHOW YOUR HAND · CPU MODE' : 'SHOW YOUR HAND');
+        reportStatus('SHOW YOUR HAND');
         animationRef.current = requestAnimationFrame(detect);
       } catch (error) {
-        let detail = error instanceof Error ? error.message : 'Camera and local hand tracking could not start.';
-        if (error instanceof DOMException) {
-          if (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError') {
-            detail = 'Camera permission was denied. Allow camera access for this site in browser settings, then try again.';
-          } else if (error.name === 'NotFoundError' || error.name === 'DevicesNotFoundError') {
-            detail = 'No camera was found. Connect a camera or continue with mouse and touch controls.';
-          } else if (error.name === 'NotReadableError' || error.name === 'TrackStartError') {
-            detail = 'The camera is busy or unavailable. Close other apps using it and try again.';
-          }
-        } else if (error instanceof TypeError && !navigator.mediaDevices?.getUserMedia) {
-          detail = 'Camera access requires HTTPS and a browser that supports getUserMedia. Mouse and touch controls remain available.';
-        } else {
-          detail = `Hand tracking could not initialize: ${detail}. Check your connection to the model CDN and try again.`;
+        if (stopped) return;
+        const reason = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+        let detail = `Hand tracking initialization failed (${reason}). Check network access to the MediaPipe model and retry.`;
+        if (error instanceof DOMException && (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError')) {
+          detail = 'Camera permission was denied. Allow camera access for this site in browser settings, then retry.';
+        } else if (error instanceof DOMException && (error.name === 'NotFoundError' || error.name === 'DevicesNotFoundError')) {
+          detail = 'No camera was found. Connect a camera or continue with pointer and touch controls.';
+        } else if (error instanceof DOMException && (error.name === 'NotReadableError' || error.name === 'TrackStartError')) {
+          detail = 'The camera is busy or unavailable. Close other apps using it and retry.';
+        } else if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+          detail = 'Camera access requires HTTPS and a browser that supports getUserMedia. Pointer and touch controls remain available.';
         }
+        landmarkerRef.current?.close();
+        landmarkerRef.current = null;
         streamRef.current?.getTracks().forEach((track) => track.stop());
         streamRef.current = null;
         setCameraError(detail);
         setCameraOn(false);
+        handStatusRef.current = 'CAMERA OFF';
+        setHandStatus('CAMERA OFF');
+        setCameraBusy(false);
       }
     };
     void run();
     return () => {
       stopped = true;
+      modelRequest.abort();
       cancelAnimationFrame(animationRef.current);
       landmarkerRef.current?.close();
       landmarkerRef.current = null;
       streamRef.current?.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
+      if (videoRef.current) videoRef.current.srcObject = null;
     };
   }, [cameraOn]);
 
   useEffect(() => {
+    if (cameraOn && cursorRef.current) cursorRef.current.style.opacity = '0';
     const trackMouse = (event: MouseEvent) => {
       if (cameraOn) return;
       if (cursorRef.current) {
@@ -498,95 +450,58 @@ function App() {
     return () => window.removeEventListener('mousemove', trackMouse);
   }, [cameraOn]);
 
-  const handleAuth = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setMessage('');
-    setAuthBusy(true);
-    try {
-      if (!authReady) throw new Error('Authentication is still initializing. Please try again in a moment.');
-      const auth = await getFirebaseAuth();
-      if (!auth) {
-        setMessage('Secure sign-in is not configured yet. Add Firebase settings using .env.example; the public demo remains available below.');
-        return;
-      }
-      if (isSignup) {
-        if (!nickname.trim()) throw new Error('Choose a nickname to continue.');
-        const authSdk = await import('firebase/auth');
-        const credential = await authSdk.createUserWithEmailAndPassword(auth, email, password);
-        setUser(credential.user);
-        goDashboard();
-        try {
-          await authSdk.updateProfile(credential.user, { displayName: nickname.trim() });
-          setUser(credential.user);
-          setMessage('');
-        } catch (error) {
-          setMessage(error instanceof Error ? error.message : 'Account created, but the nickname could not be saved.');
-        }
-      } else {
-        const authSdk = await import('firebase/auth');
-        const credential = await authSdk.signInWithEmailAndPassword(auth, email, password);
-        setUser(credential.user);
-        goDashboard();
-      }
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Authentication failed. Please try again.');
-    } finally {
-      setAuthBusy(false);
+  const toggleCamera = async () => {
+    if (cameraOn) {
+      setHandStatus('CAMERA OFF');
+      setCameraOn(false);
+      return;
     }
-  };
-
-  const googleLogin = async () => {
-    setMessage('');
-    setAuthBusy(true);
-    try {
-      if (!authReady) throw new Error('Authentication is still initializing. Please try again in a moment.');
-      const auth = await getFirebaseAuth();
-      if (!auth) {
-        setMessage('Google sign-in is not configured. Add Firebase settings and enable Google Authentication to continue.');
-        return;
-      }
-      const authSdk = await import('firebase/auth');
-      const credential = await authSdk.signInWithPopup(auth, new authSdk.GoogleAuthProvider());
-      setUser(credential.user);
-      goDashboard();
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Google sign-in failed.');
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-
-  const toggleCamera = () => {
+    setCameraError('');
     if (!navigator.mediaDevices?.getUserMedia) {
       setCameraError('Camera access is not available in this browser. Mouse and touch controls still work.');
       return;
     }
-    setCameraError('');
-    if (cameraOn) {
-      setHandStatus('CAMERA OFF');
-      setCameraOn(false);
-    } else {
-      setHandStatus('REQUESTING CAMERA ACCESS');
-      setCameraOn(true);
+    if (!window.isSecureContext) {
+      setCameraError('Camera access requires HTTPS or localhost. Pointer and touch controls remain available.');
+      return;
     }
-  };
-
-  const signOut = async () => {
+    setCameraBusy(true);
+    handStatusRef.current = 'REQUESTING CAMERA ACCESS';
+    setHandStatus('REQUESTING CAMERA ACCESS');
     try {
-      const auth = await getFirebaseAuth();
-      if (auth) {
-        const authSdk = await import('firebase/auth');
-        await authSdk.signOut(auth);
-      }
-      setUser(null);
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+      });
+      streamRef.current = stream;
+      if (!videoRef.current) throw new Error('Camera preview element is unavailable.');
+      videoRef.current.srcObject = stream;
+      await videoRef.current.play();
+      setCameraBusy(false);
+      handStatusRef.current = 'LOADING HAND TRACKING MODEL';
+      setHandStatus('LOADING HAND TRACKING MODEL');
+      setCameraOn(true);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Sign-out failed. Please try again.');
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+      const reason = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+      let detail = `Camera could not start (${reason}). Check camera permission and try again.`;
+      if (error instanceof DOMException && (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError')) {
+        detail = 'Camera permission was denied. Allow camera access for this site in browser settings, then retry.';
+      } else if (error instanceof DOMException && (error.name === 'NotFoundError' || error.name === 'DevicesNotFoundError')) {
+        detail = 'No camera was found. Connect a camera or continue with pointer and touch controls.';
+      } else if (error instanceof DOMException && (error.name === 'NotReadableError' || error.name === 'TrackStartError')) {
+        detail = 'The camera is busy or unavailable. Close other apps using it and retry.';
+      }
+      setCameraError(detail);
+      setCameraBusy(false);
+      handStatusRef.current = 'CAMERA OFF';
+      setHandStatus('CAMERA OFF');
     }
   };
 
   return (
     <main>
-      <div className="fog-layer" style={{ '--fog-texture': `url("${import.meta.env.BASE_URL}fog-texture.svg")` } as React.CSSProperties} aria-hidden="true" />
       <FogBackground />
       <div className="noise-layer" aria-hidden="true" />
       <div ref={cursorRef} className="custom-cursor" aria-hidden="true">
@@ -597,7 +512,7 @@ function App() {
       <header className="topbar">
         <a className="wordmark" href="#home" aria-label="JARVIS X home">J<span>X</span></a>
         <nav aria-label="Main navigation">
-          <a href="#interface">INTERFACE</a><a href="#reactor">REACTOR</a><a href="#download">DOWNLOAD</a>
+          <a href="#interface">INTERFACE</a><a href="#reactor">REACTOR</a><a href="#capabilities">CAPABILITIES</a><a href="#download">DOWNLOAD</a>
         </nav>
         <div className="top-status"><span className="status-light" /> SYSTEM ONLINE</div>
       </header>
@@ -616,50 +531,22 @@ function App() {
 
         <div className="hero-art reveal" aria-label="JARVIS X optical sensor illustration">
           <div className="orbit orbit-one" /><div className="orbit orbit-two" /><div className="orbit orbit-three" />
-          <div className="hero-eye"><Eye closed={credentialFocused} /></div>
+          <div className="hero-eye"><Eye /></div>
           <div className="hero-coordinate coord-top">OPTICAL SYSTEM <b>ACTIVE</b></div>
           <div className="hero-coordinate coord-bottom">42° 21' 18.2"N<br />71° 03' 27.8"W</div>
           <div className="hero-vertical">JX · PROTOTYPE 01</div>
         </div>
 
-        <div className="auth-panel reveal" id="interface">
+        <div className="welcome-panel reveal" id="interface">
           <div className="panel-heading">
-            <div><span className="tiny-label">IDENTITY ACCESS</span><h2>{user ? `Welcome, ${user.displayName || 'operator'}.` : 'Your interface.'}</h2></div>
+          <div><span className="tiny-label">PUBLIC EXPERIENCE · NO ACCOUNT</span><h2>Ready when you are.</h2></div>
             <div className="panel-orb">JX</div>
           </div>
-          {!user ? (
-            <>
-              <p className="panel-subtitle">Sign in to personalize your experience.</p>
-              <button className="google-button" type="button" onClick={() => void googleLogin()} disabled={authBusy || !authReady} aria-busy={authBusy}><GoogleMark /> {authBusy ? 'Connecting securely…' : !authReady ? 'Initializing secure sign-in…' : 'Continue with Google'}</button>
-              <div className="divider"><span /> OR WITH EMAIL <span /></div>
-              <form
-                onSubmit={(event) => void handleAuth(event)}
-                className="auth-form"
-                onFocusCapture={() => setCredentialFocused(true)}
-                onBlurCapture={(event) => {
-                  if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-                    window.setTimeout(() => setCredentialFocused(false), 100);
-                  }
-                }}
-              >
-                {isSignup && <label>YOUR NICKNAME<input autoComplete="nickname" value={nickname} onChange={(event) => setNickname(event.target.value)} placeholder="How should I address you?" maxLength={40} required /></label>}
-                <label>EMAIL ADDRESS<input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" required /></label>
-                <label>ACCOUNT PASSWORD<input type="password" autoComplete={isSignup ? 'new-password' : 'current-password'} value={password} onChange={(event) => setPassword(event.target.value)} placeholder={isSignup ? 'At least 6 characters' : 'Your password'} minLength={6} required /></label>
-                <button className="button button-primary auth-submit" type="submit" disabled={authBusy || !authReady} aria-busy={authBusy}>{authBusy ? <><span className="loading-spinner" /> CONNECTING…</> : !authReady ? 'INITIALIZING…' : isSignup ? 'CREATE ACCOUNT' : 'SIGN IN'} {!authBusy && <span>→</span>}</button>
-              </form>
-              <p className="auth-toggle">{isSignup ? 'Already have an account?' : 'New to JARVIS X?'} <button type="button" onClick={() => { setIsSignup(!isSignup); setMessage(''); setCredentialFocused(false); }}>{isSignup ? 'Sign in' : 'Create an account'}</button></p>
-              <button className="demo-link" type="button" onClick={goDashboard} disabled={navigationBusy}>{navigationBusy ? 'OPENING INTERFACE…' : 'EXPLORE THE PUBLIC DEMO'} <span>{navigationBusy ? <span className="loading-spinner" /> : '↗'}</span></button>
-              {!authConfigured && <div className="config-note">AUTH SETUP REQUIRED FOR ACCOUNT ACCESS</div>}
-            </>
-          ) : (
-            <div className="signed-in">
-              <p className="panel-subtitle">{user.email}</p>
-              <button className="button button-primary auth-submit" type="button" onClick={goDashboard} disabled={navigationBusy} aria-busy={navigationBusy}>{navigationBusy ? <><span className="loading-spinner" /> OPENING…</> : <>ENTER INTERFACE <span>→</span></>}</button>
-              <button className="text-link" onClick={() => void signOut()}>SIGN OUT</button>
-            </div>
-          )}
-          {message && <p className="feedback" role="alert">{message}</p>}
+        <p className="panel-subtitle">Explore the browser demo immediately. No sign-in or profile is required.</p>
+        <div className="access-list"><span><i className="status-light" /> INTERACTIVE 3D REACTOR</span><span><i className="status-light" /> OPTIONAL LOCAL HAND TRACKING</span><span><i className="status-light" /> BROWSER-SYNTHESIZED VOICE</span></div>
+        <button className="button button-primary panel-action" type="button" onClick={goDashboard} disabled={navigationBusy} aria-busy={navigationBusy}>{navigationBusy ? <><span className="loading-spinner" /> OPENING…</> : <>OPEN THE INTERFACE <span>→</span></>}</button>
           {navigationBusy && <p className="transition-status" role="status"><span className="loading-spinner" /> OPENING THE SYSTEM DASHBOARD…</p>}
+          {navigationError && <p className="feedback" role="alert">{navigationError}</p>}
         </div>
         <div className="hero-index">FIG. 001 <span>JARVIS X / INTERFACE</span></div>
       </section>
@@ -667,13 +554,13 @@ function App() {
       <section className="dashboard section-shell reveal" id="dashboard">
         <div className="section-heading">
           <div><div className="eyebrow"><span className="eyebrow-line" /> SYSTEM OVERVIEW <span className="eyebrow-index">02 / 04</span></div><h2>A little more<br /><span>in your hands.</span></h2></div>
-          <p>Explore a responsive 3D arc reactor. Rotate it by hand, expand its layers, or take a closer look on any screen.</p>
+          <p>This browser experience includes an interactive 3D reactor model, optional camera-based hand controls, and speech synthesis. It does not connect to your computer or operate as an AI assistant.</p>
         </div>
         <div className="dashboard-layout">
           <aside className="data-rail">
-            <div className="data-block"><span className="tiny-label">INTERFACE STATUS</span><strong><i className="status-light" /> ALL SYSTEMS READY</strong><small>PUBLIC DEMO MODE</small></div>
-            <div className="data-block"><span className="tiny-label">INPUT SOURCE</span><strong>{cameraOn ? handStatus : 'POINTER / TOUCH'}</strong><small>{cameraOn ? 'CAMERA PROCESSED LOCALLY' : 'NO CAMERA REQUIRED'}</small></div>
-            <div className="data-block graph-block"><span className="tiny-label">REACTOR OUTPUT</span><div className="graph-value">92.8<small>%</small></div><svg viewBox="0 0 180 54" role="img" aria-label="Decorative reactor output graph"><path d="M0 43 18 35 31 39 47 18 62 31 78 12 92 27 107 23 122 37 137 19 153 25 166 8 180 12" /></svg><small>LIVE VISUALIZATION · DEMO DATA</small></div>
+            <div className="data-block"><span className="tiny-label">INTERFACE STATUS</span><strong><i className="status-light" /> BROWSER DEMO READY</strong><small>PUBLIC ACCESS · NO ACCOUNT</small></div>
+            <div className="data-block"><span className="tiny-label">INPUT SOURCE</span><strong>{cameraOn ? handStatus : 'POINTER / TOUCH'}</strong><small>{cameraOn ? 'VIDEO PROCESSED LOCALLY' : 'NO CAMERA REQUIRED'}</small></div>
+            <div className="data-block graph-block"><span className="tiny-label">VISUAL INDEX · DEMO</span><div className="graph-value">92.8<small>%</small></div><svg viewBox="0 0 180 54" role="img" aria-label="Illustrative demo graph"><path d="M0 43 18 35 31 39 47 18 62 31 78 12 92 27 107 23 122 37 137 19 153 25 166 8 180 12" /></svg><small>ILLUSTRATIVE DISPLAY · NOT A SENSOR READING</small></div>
           </aside>
           <div className="reactor-stage">
             <div className="stage-label"><span>ARC REACTOR / MODEL 01</span><span>INTERACTIVE 3D</span></div>
@@ -682,16 +569,29 @@ function App() {
           </div>
           <aside className="control-rail">
             <Eye />
-            <button className={`camera-button ${cameraOn ? 'active' : ''}`} type="button" onClick={toggleCamera}>
-              <span className="camera-icon">{cameraOn ? '◉' : '◎'}</span>{cameraOn ? 'DISABLE CAMERA' : 'ENABLE HAND TRACKING'}<span className="camera-arrow">→</span>
+            <button className={`camera-button ${cameraOn ? 'active' : ''}`} type="button" onClick={() => void toggleCamera()} disabled={cameraBusy} aria-busy={cameraBusy}>
+              <span className="camera-icon">{cameraBusy ? <span className="loading-spinner" /> : cameraOn ? '◉' : '◎'}</span>{cameraBusy ? 'STARTING CAMERA' : cameraOn ? 'DISABLE CAMERA' : 'ENABLE HAND TRACKING'}<span className="camera-arrow">→</span>
             </button>
-            <p className="privacy-note">Camera access is optional. Hand tracking runs in your browser; video is not uploaded.</p>
+            <p className="privacy-note">Camera permission is requested only when you enable tracking. Frames are processed locally and are not uploaded.</p>
             <button className="sound-button" type="button" onClick={speakWelcome}>▶ &nbsp; PLAY SYSTEM GREETING</button>
-            {cameraOn && <button className="camera-disable" onClick={() => setCameraOn(false)}>TURN CAMERA OFF</button>}
+            {cameraOn && <button className="camera-disable" type="button" onClick={() => { setCameraOn(false); setHandStatus('CAMERA OFF'); }}>TURN CAMERA OFF</button>}
             {cameraError && <p className="feedback camera-feedback" role="alert">{cameraError}</p>}
           </aside>
         </div>
-        <div className="dashboard-footer"><span><i className="status-light" /> {cameraOn ? handStatus : user ? `AUTHENTICATED · ${user.displayName || user.email}` : 'DEMO SESSION · PUBLIC ACCESS'}</span><span>VERIFIED FEATURES: 3D VIEW · HAND TRACKING · SPEECH</span></div>
+        <div className="dashboard-footer"><span><i className="status-light" /> {cameraOn ? handStatus : 'PUBLIC BROWSER DEMO'}</span><span>INTERACTIVE WEBGL · OPTIONAL HAND TRACKING · SPEECH SYNTHESIS</span></div>
+      </section>
+
+      <section className="capabilities-section section-shell reveal" id="capabilities">
+        <div className="capabilities-heading">
+          <div><div className="eyebrow"><span className="eyebrow-line" /> WHAT YOU CAN DO <span className="eyebrow-index">BROWSER DEMO</span></div><h2>Explore the<br /><span>interface itself.</span></h2></div>
+          <p>JARVIS X here is a cinematic web experience—not a computer-control agent. Its interactive features run in your browser.</p>
+        </div>
+        <div className="capabilities-grid">
+          <article className="capability-card"><div className="capability-graphic graphic-orbit"><i /><i /><i /></div><span className="tiny-label">01 / 3D EXPLORATION</span><h3>Inspect the model.</h3><p>Drag or touch the procedural reactor model to rotate it. Use the explode control to separate its modeled layers.</p></article>
+          <article className="capability-card"><div className="capability-graphic graphic-gesture"><i /><i /></div><span className="tiny-label">02 / OPTIONAL CAMERA</span><h3>Try hand gestures.</h3><p>Grant camera access to enable local hand tracking. Pinch and move over the reactor to rotate it; move both hands apart to expand the assembly.</p></article>
+          <article className="capability-card"><div className="capability-graphic graphic-wave"><i /><i /><i /><i /><i /></div><span className="tiny-label">03 / SPEECH SYNTHESIS</span><h3>Hear the greeting.</h3><p>Play the Russian greeting with your device’s built-in speech synthesis. Voice quality and availability depend on the installed browser voices.</p></article>
+        </div>
+        <div className="how-to-use"><span className="tiny-label">HOW TO USE</span><p><b>01</b> Drag the reactor with a mouse or touch. <b>02</b> Select “Enable hand tracking” and allow camera access for gestures. <b>03</b> Use the explode/reassemble control or scroll to inspect the layers. Camera use is optional.</p></div>
       </section>
 
       <section className="reactor-section section-shell reveal" id="reactor">
@@ -714,7 +614,7 @@ function App() {
       </section>
 
       <section className="download-section section-shell reveal" id="download">
-        <div className="download-heading"><div><div className="eyebrow"><span className="eyebrow-line" /> TAKE IT WITH YOU <span className="eyebrow-index">04 / 04</span></div><h2>The next move<br /><span>is yours.</span></h2></div><p>JARVIS X for your desktop.<br />Native application downloads will appear here when verified builds are supplied.</p></div>
+        <div className="download-heading"><div><div className="eyebrow"><span className="eyebrow-line" /> DESKTOP RELEASES <span className="eyebrow-index">DOWNLOADS</span></div><h2>The next move<br /><span>is yours.</span></h2></div><p>Get the Windows or macOS release. Installer integrity and publisher signatures are identified on each download card.</p></div>
         <div className="download-grid">
           <DownloadCard
             system="WINDOWS"
@@ -763,10 +663,6 @@ function DownloadCard({ system, name, icon, filename, href, sha256 }: {
       </details>
     </article>
   );
-}
-
-function GoogleMark() {
-  return <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M21.35 12.21c0-.68-.06-1.34-.18-1.97H12v3.73h5.24a4.48 4.48 0 0 1-1.95 2.94v2.41h3.16c1.85-1.7 2.9-4.2 2.9-7.11Z" /><path fill="#34A853" d="M12 21.75c2.63 0 4.84-.87 6.45-2.36l-3.16-2.41c-.87.58-1.98.93-3.29.93-2.53 0-4.67-1.71-5.43-4.01H3.31v2.49A9.75 9.75 0 0 0 12 21.75Z" /><path fill="#FBBC05" d="M6.57 13.9a5.86 5.86 0 0 1 0-3.78V7.63H3.31a9.75 9.75 0 0 0 0 8.75l3.26-2.48Z" /><path fill="#EA4335" d="M12 6.1c1.43 0 2.71.49 3.72 1.46l2.79-2.79A9.33 9.33 0 0 0 12 1.25a9.75 9.75 0 0 0-8.69 5.38l3.26 2.49C7.33 7.8 9.47 6.1 12 6.1Z" /></svg>;
 }
 
 function WindowsMark() {

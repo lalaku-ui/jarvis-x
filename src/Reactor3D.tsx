@@ -14,6 +14,7 @@ export default function Reactor3D({ exploded, dragging, onPointerDown, onPointer
   const layers = useRef<Group>(null);
   const target = useRef({ x: 0, y: 0 });
   const pointer = useRef({ x: 0, y: 0 });
+  const gesture = useRef({ grabbed: false, x: 0, y: 0 });
   const invalidate = useRef<() => void>(() => {});
   const inViewport = useRef(false);
   const container = useRef<HTMLDivElement>(null);
@@ -21,19 +22,24 @@ export default function Reactor3D({ exploded, dragging, onPointerDown, onPointer
   const [draggingNow, setDraggingNow] = useState(false);
   const pieces = useMemo(() => Array.from({ length: 12 }, (_, i) => i), []);
 
-  useFrame((state) => {
+  useFrame((state, delta) => {
     invalidate.current = state.invalidate;
     if (!inViewport.current || !group.current || !layers.current) return;
-    const { clock } = state;
-    const autoRotation = draggingNow ? 0 : clock.elapsedTime * 0.055;
-    group.current.rotation.y += (target.current.x + autoRotation - group.current.rotation.y) * 0.055;
-    group.current.rotation.x += (target.current.y - group.current.rotation.x) * 0.055;
-    group.current.rotation.z += (Math.sin(clock.elapsedTime * 0.23) * 0.025 - group.current.rotation.z) * 0.035;
+    if (!draggingNow) target.current.x += delta * 0.18;
+    group.current.rotation.y += (target.current.x - group.current.rotation.y) * 0.075;
+    group.current.rotation.x += (target.current.y - group.current.rotation.x) * 0.075;
+    group.current.rotation.z += (Math.sin(state.clock.elapsedTime * 0.23) * 0.025 - group.current.rotation.z) * 0.035;
     layers.current.children.forEach((layer, i) => {
       const factor = exploded ? 1 : 0;
-      const distance = Math.sin((i / 8) * Math.PI) * 0.78 * factor;
-      layer.position.z += ((i % 2 ? 1 : -1) * distance - layer.position.z) * 0.045;
-      layer.scale.setScalar(1 + factor * 0.025);
+      const angle = i * 2.399963;
+      const distance = (0.1 + Math.floor(i / 3) * 0.17) * factor;
+      const targetX = Math.cos(angle) * distance;
+      const targetY = Math.sin(angle) * distance;
+      const targetZ = (i % 2 ? 1 : -1) * distance * 0.82;
+      layer.position.x += (targetX - layer.position.x) * 0.055;
+      layer.position.y += (targetY - layer.position.y) * 0.055;
+      layer.position.z += (targetZ - layer.position.z) * 0.055;
+      layer.scale.setScalar(1 + factor * 0.012);
     });
     state.invalidate();
   });
@@ -44,7 +50,7 @@ export default function Reactor3D({ exploded, dragging, onPointerDown, onPointer
     const deltaY = event.clientY - pointer.current.y;
     pointer.current = { x: event.clientX, y: event.clientY };
     target.current.x += deltaX * 0.009;
-    target.current.y = Math.max(-1.5, Math.min(1.5, target.current.y + deltaY * 0.008));
+    target.current.y += deltaY * 0.008;
   };
 
   useEffect(() => {
@@ -65,9 +71,22 @@ export default function Reactor3D({ exploded, dragging, onPointerDown, onPointer
     const trackGesture = (event: Event) => {
       const { x, y, pinching } = (event as CustomEvent<{ x: number; y: number; pinching: boolean }>).detail;
       const bounds = container.current?.getBoundingClientRect();
-      if (!pinching || !bounds || x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom) return;
-      target.current.x = ((x - bounds.left) / bounds.width) * Math.PI * 2;
-      target.current.y = Math.max(-1.5, Math.min(1.5, ((y - bounds.top) / bounds.height - 0.5) * Math.PI));
+      if (!pinching) {
+        gesture.current.grabbed = false;
+        return;
+      }
+      if (!bounds) return;
+      const inside = x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom;
+      if (!gesture.current.grabbed && inside) {
+        gesture.current.grabbed = true;
+        gesture.current.x = x;
+        gesture.current.y = y;
+      }
+      if (!gesture.current.grabbed) return;
+      target.current.x += (x - gesture.current.x) * 0.009;
+      target.current.y += (y - gesture.current.y) * 0.008;
+      gesture.current.x = x;
+      gesture.current.y = y;
     };
     window.addEventListener('jarvis-gesture', trackGesture);
     return () => window.removeEventListener('jarvis-gesture', trackGesture);
@@ -76,7 +95,7 @@ export default function Reactor3D({ exploded, dragging, onPointerDown, onPointer
   return (
     <div
       ref={container}
-      className={`reactor-wrap ${dragging ? 'is-dragging' : ''}`}
+      className={`reactor-wrap ${dragging || draggingNow ? 'is-dragging' : ''}`}
       onPointerDown={(event) => {
         event.currentTarget.setPointerCapture(event.pointerId);
         pointer.current = { x: event.clientX, y: event.clientY };
@@ -95,11 +114,22 @@ export default function Reactor3D({ exploded, dragging, onPointerDown, onPointer
           dpr={window.devicePixelRatio > 1.75 ? 1 : [1, 1.4]}
           camera={{ position: [0, 0, 6.2], fov: 38 }}
           gl={{ alpha: true, antialias: true, powerPreference: 'low-power' }}
-          fallback={<div className="webgl-fallback">3D rendering unavailable. Drag and touch controls remain available.</div>}
-          onError={() => setWebgl(false)}
+          fallback={<div className="webgl-fallback" role="status">WebGL 2 is unavailable. Enable hardware acceleration or use pointer and touch controls.</div>}
+          onError={(event) => {
+            console.error('Three.js canvas initialization failed.', event);
+            setWebgl(false);
+          }}
           onCreated={({ gl }) => {
             gl.setClearColor('#000000', 0);
-            gl.domElement.addEventListener('webglcontextlost', (event) => { event.preventDefault(); setWebgl(false); }, { once: true });
+            console.info('Three.js WebGL renderer initialized.', {
+              webgl2: gl.capabilities.isWebGL2,
+              canvas: [gl.domElement.width, gl.domElement.height],
+            });
+            gl.domElement.addEventListener('webglcontextlost', (event) => {
+              event.preventDefault();
+              console.error('Three.js WebGL context was lost.');
+              setWebgl(false);
+            }, { once: true });
           }}
         >
           <ambientLight intensity={0.75} />
@@ -161,7 +191,7 @@ export default function Reactor3D({ exploded, dragging, onPointerDown, onPointer
             </group>
           </group>
         </Canvas>
-      ) : <div className="fallback-reactor" aria-label="Reactor visual fallback"><span /><span /><span /></div>}
+      ) : <div className="webgl-fallback" role="alert">Three.js could not initialize WebGL. Enable hardware acceleration or use pointer and touch controls.</div>}
       <div className="reactor-halo" />
       <span className="reactor-axis">DRAG TO ROTATE · {exploded ? 'EXPLODED VIEW' : '360° INSPECTION'}</span>
     </div>
