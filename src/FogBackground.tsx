@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { gsap } from 'gsap';
 
 const vertexShader = `
 attribute vec2 position;
@@ -13,6 +14,7 @@ precision highp float;
 varying vec2 vUv;
 uniform float uTime;
 uniform vec2 uResolution;
+uniform float uTransition;
 
 float hash(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -37,25 +39,46 @@ float fbm(vec2 p) {
 void main() {
   vec2 uv = vUv;
   vec2 p = uv * vec2(uResolution.x / uResolution.y, 1.0);
-  float t = uTime * 0.026;
-  float cloudA = fbm(p * 2.25 + vec2(t, -t * 0.63));
-  float cloudB = fbm(p * 3.5 + vec2(-t * 0.8, t * 0.44) + cloudA * 0.72);
-  float cloud = smoothstep(0.37, 0.84, cloudA * 0.76 + cloudB * 0.4);
-  float edge = smoothstep(0.0, 0.24, uv.y) * smoothstep(0.0, 0.36, 1.0 - uv.y);
-  float vignette = 1.0 - smoothstep(0.17, 0.94, distance(uv, vec2(0.5)));
-  float density = cloud * edge * (0.42 + vignette * 0.58);
-  vec3 ember = vec3(0.27, 0.014, 0.025);
-  vec3 scarlet = vec3(0.56, 0.032, 0.047);
-  vec3 color = mix(ember, scarlet, smoothstep(0.39, 0.82, cloudA));
-  gl_FragColor = vec4(color, density * 0.34);
+  float t = uTime * 0.018;
+  vec2 drift = vec2(t, -t * 0.58);
+  vec2 warp = vec2(fbm(p * 1.35 + drift), fbm(p * 1.7 - drift + 13.4));
+  float cloudA = fbm(p * 1.8 + warp * 1.5 + drift);
+  float cloudB = fbm(p * 3.4 - warp * 0.85 - drift * 0.72);
+  float cloud = smoothstep(0.43, 0.64, cloudA * 0.72 + cloudB * 0.4);
+  float edge = smoothstep(0.0, 0.19, uv.y) * smoothstep(0.0, 0.28, 1.0 - uv.y);
+  float density = cloud * edge * 0.37;
+  float transitionCloud = smoothstep(0.18, 0.92, cloudA * 0.7 + cloudB * 0.5);
+  density += transitionCloud * uTransition * 0.88;
+  vec3 ember = vec3(0.19, 0.008, 0.02);
+  vec3 scarlet = vec3(0.76, 0.036, 0.055);
+  vec3 color = mix(ember, scarlet, smoothstep(0.37, 0.67, cloudA));
+  gl_FragColor = vec4(color, density);
 }`;
 
 export default function FogBackground() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const fallbackRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const fallback = fallbackRef.current;
+    const onTransition = (event: Event) => {
+      const active = (event as CustomEvent<{ active: boolean }>).detail.active;
+      if (fallback) fallback.dataset.transition = active ? 'active' : 'idle';
+    };
+    window.addEventListener('jarvis-transition', onTransition);
+    return () => window.removeEventListener('jarvis-transition', onTransition);
+  }, []);
   useEffect(() => {
     const canvas = canvasRef.current;
-    const gl = canvas?.getContext('webgl', { alpha: true, antialias: false, powerPreference: 'low-power' });
-    if (!canvas || !gl) return;
+    let gl: WebGLRenderingContext | null = null;
+    try {
+      gl = canvas?.getContext('webgl', { alpha: true, antialias: false, powerPreference: 'low-power' }) ?? null;
+    } catch (error) {
+      console.error('Animated fog could not create a WebGL context.', error);
+    }
+    if (!canvas || !gl) {
+      if (fallbackRef.current) fallbackRef.current.dataset.active = 'true';
+      return undefined;
+    }
     const compile = (type: number, source: string) => {
       const shader = gl.createShader(type);
       if (!shader) throw new Error('Unable to initialize fog shader.');
@@ -91,33 +114,66 @@ export default function FogBackground() {
       gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
       const timeLocation = gl.getUniformLocation(program, 'uTime');
       const resolutionLocation = gl.getUniformLocation(program, 'uResolution');
+      const transitionLocation = gl.getUniformLocation(program, 'uTransition');
+      const transition = { value: 0 };
+      const onTransition = (event: Event) => {
+        const active = (event as CustomEvent<{ active: boolean }>).detail.active;
+        gsap.killTweensOf(transition);
+        gsap.to(transition, {
+          value: active ? 1 : 0,
+          duration: active ? 0.48 : 0.92,
+          ease: active ? 'power2.inOut' : 'power3.out',
+        });
+      };
+      const onContextLost = (event: Event) => {
+        event.preventDefault();
+        if (fallbackRef.current) fallbackRef.current.dataset.active = 'true';
+      };
+      canvas.addEventListener('webglcontextlost', onContextLost);
+      window.addEventListener('jarvis-transition', onTransition);
       const resize = () => {
-        const scale = Math.min(window.devicePixelRatio || 1, 1.35);
-        canvas.width = Math.round(window.innerWidth * scale);
-        canvas.height = Math.round(window.innerHeight * scale);
+        const quality = window.innerWidth < 740 ? 0.42 : 0.56;
+        canvas.width = Math.max(1, Math.round(window.innerWidth * quality));
+        canvas.height = Math.max(1, Math.round(window.innerHeight * quality));
         gl!.viewport(0, 0, canvas.width, canvas.height);
         gl!.uniform2f(resolutionLocation, canvas.width, canvas.height);
       };
       const render = (now: number) => {
         if (disposed) return;
+        if (document.hidden) return;
         if (!start) start = now;
         gl!.uniform1f(timeLocation, (now - start) / 1000);
+        gl!.uniform1f(transitionLocation, transition.value);
         gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
         frame = requestAnimationFrame(render);
       };
+      const resume = () => {
+        if (!document.hidden && !disposed) frame = requestAnimationFrame(render);
+      };
       resize();
       window.addEventListener('resize', resize);
+      document.addEventListener('visibilitychange', resume);
       frame = requestAnimationFrame(render);
       return () => {
         disposed = true;
         cancelAnimationFrame(frame);
         window.removeEventListener('resize', resize);
+        document.removeEventListener('visibilitychange', resume);
+        window.removeEventListener('jarvis-transition', onTransition);
+        canvas.removeEventListener('webglcontextlost', onContextLost);
+        gsap.killTweensOf(transition);
         if (program) gl!.deleteProgram(program);
       };
     } catch (error) {
       console.error('Animated fog could not be initialized.', error);
+      if (fallbackRef.current) fallbackRef.current.dataset.active = 'true';
       return () => { disposed = true; cancelAnimationFrame(frame); };
     }
   }, []);
-  return <canvas ref={canvasRef} className="fog-shader" aria-hidden="true" />;
+  return (
+    <>
+      <div ref={fallbackRef} className="fog-layer" style={{ '--fog-texture': `url("${import.meta.env.BASE_URL}fog-texture.svg")` } as React.CSSProperties} aria-hidden="true" />
+      <canvas ref={canvasRef} className="fog-shader" aria-hidden="true" />
+    </>
+  );
 }

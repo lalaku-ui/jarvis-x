@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { gsap } from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import type { User, Auth } from 'firebase/auth';
@@ -32,25 +32,87 @@ async function getFirebaseAuth() {
 }
 
 function Eye({ closed = false }: { closed?: boolean }) {
-  const [look, setLook] = useState({ x: 0, y: 0 });
+  const eyeRef = useRef<HTMLDivElement>(null);
+  const id = useId().replace(/:/g, '');
   useEffect(() => {
-    const move = (event: MouseEvent) => setLook({
-      x: Math.max(-8, Math.min(8, (event.clientX / window.innerWidth - 0.5) * 16)),
-      y: Math.max(-5, Math.min(5, (event.clientY / window.innerHeight - 0.5) * 10)),
-    });
-    window.addEventListener('mousemove', move);
-    return () => window.removeEventListener('mousemove', move);
+    const move = (x: number, y: number) => {
+      const bounds = eyeRef.current?.getBoundingClientRect();
+      if (!bounds) return;
+      const dx = (x - (bounds.left + bounds.width / 2)) / Math.max(bounds.width / 2, 1);
+      const dy = (y - (bounds.top + bounds.height / 2)) / Math.max(bounds.height / 2, 1);
+      eyeRef.current?.style.setProperty('--gaze-x', `${Math.max(-1, Math.min(1, dx)) * 8}px`);
+      eyeRef.current?.style.setProperty('--gaze-y', `${Math.max(-1, Math.min(1, dy)) * 8}px`);
+    };
+    const onPointer = (event: PointerEvent) => move(event.clientX, event.clientY);
+    const onGesture = (event: Event) => {
+      const point = (event as CustomEvent<{ x: number; y: number }>).detail;
+      move(point.x, point.y);
+    };
+    window.addEventListener('pointermove', onPointer);
+    window.addEventListener('jarvis-gesture', onGesture);
+    return () => {
+      window.removeEventListener('pointermove', onPointer);
+      window.removeEventListener('jarvis-gesture', onGesture);
+    };
   }, []);
   return (
-    <div className={`robot-eye ${closed ? 'is-closed' : ''}`} aria-label="Animated JARVIS optical sensor">
-      <div className="eye-housing">
-        <div className="eye-ring eye-ring-outer" />
-        <div className="eye-ring eye-ring-inner" />
-        <div className="eye-lens" style={{ transform: `translate(${look.x}px, ${look.y}px)` }}>
-          <span />
-        </div>
-        <i className="eye-glint" />
-      </div>
+    <div ref={eyeRef} className={`robot-eye ${closed ? 'is-closed' : ''}`} role="img" aria-label="JARVIS mechanical optical sensor">
+      <svg className="eye-assembly" viewBox="0 0 240 240" aria-hidden="true">
+        <defs>
+          <radialGradient id={`eye-glass-${id}`} cx="39%" cy="32%">
+            <stop offset="0" stopColor="#efffff" stopOpacity=".95" />
+            <stop offset=".12" stopColor="#69e9ff" stopOpacity=".9" />
+            <stop offset=".35" stopColor="#117ab2" />
+            <stop offset=".63" stopColor="#071e39" />
+            <stop offset="1" stopColor="#02060d" />
+          </radialGradient>
+          <radialGradient id={`eye-core-${id}`}>
+            <stop offset="0" stopColor="#e7ffff" />
+            <stop offset=".12" stopColor="#41d9ff" />
+            <stop offset=".4" stopColor="#066aa6" />
+            <stop offset="1" stopColor="#041021" />
+          </radialGradient>
+          <linearGradient id={`eye-reflection-${id}`} x1="0" y1="0" x2="1" y2="1">
+            <stop stopColor="#fff" stopOpacity=".7" />
+            <stop offset="1" stopColor="#fff" stopOpacity="0" />
+          </linearGradient>
+          <clipPath id={`eye-aperture-${id}`}><circle cx="120" cy="120" r="75" /></clipPath>
+        </defs>
+        <circle className="eye-backplate" cx="120" cy="120" r="114" />
+        <circle className="eye-chassis" cx="120" cy="120" r="105" />
+        <circle className="eye-gear-track" cx="120" cy="120" r="98" />
+        <g className="eye-teeth">
+          {Array.from({ length: 32 }, (_, index) => <rect key={index} x="117.5" y="12" width="5" height="9" rx="1" transform={`rotate(${index * 11.25} 120 120)`} />)}
+        </g>
+        <circle className="eye-ring-primary" cx="120" cy="120" r="88" />
+        <circle className="eye-ring-secondary" cx="120" cy="120" r="80" />
+        <circle className="eye-aperture-rim" cx="120" cy="120" r="75" />
+        <g clipPath={`url(#eye-aperture-${id})`}>
+          <circle className="eye-glass" cx="120" cy="120" r="74" fill={`url(#eye-glass-${id})`} />
+          <g className="eye-iris" style={{ transform: 'translate(var(--gaze-x, 0px), var(--gaze-y, 0px))' }}>
+            <circle className="eye-iris-well" cx="120" cy="120" r="59" />
+            <g className="eye-iris-vanes">
+              {Array.from({ length: 12 }, (_, index) => <path key={index} d="M120 69 Q133 78 143 96 Q139 112 120 119 Q129 92 120 69Z" transform={`rotate(${index * 30} 120 120)`} />)}
+            </g>
+            <circle className="eye-iris-outline" cx="120" cy="120" r="47" />
+            <g className="eye-iris-fibers">
+              {Array.from({ length: 48 }, (_, index) => <path key={index} d="M120 76 L120 96" transform={`rotate(${index * 7.5} 120 120)`} />)}
+            </g>
+            <circle className="eye-pupil-ring" cx="120" cy="120" r="31" />
+            <circle className="eye-pupil" cx="120" cy="120" r="23" fill={`url(#eye-core-${id})`} />
+            <circle className="eye-pupil-core" cx="120" cy="120" r="8" />
+          </g>
+          <path className="eye-reflection eye-reflection-large" d="M69 72 Q90 48 119 49 Q94 59 80 88Z" fill={`url(#eye-reflection-${id})`} />
+          <ellipse className="eye-reflection eye-reflection-small" cx="157" cy="83" rx="5" ry="11" transform="rotate(35 157 83)" />
+          <path className="eye-scanline" d="M45 119 H195" />
+        </g>
+        <circle className="eye-screw" cx="120" cy="27" r="2.5" />
+        <circle className="eye-screw" cx="213" cy="120" r="2.5" />
+        <circle className="eye-screw" cx="120" cy="213" r="2.5" />
+        <circle className="eye-screw" cx="27" cy="120" r="2.5" />
+        <path className="eye-lid eye-lid-top" d="M20 120 A100 100 0 0 1 220 120 L195 120 A75 75 0 0 0 45 120Z" />
+        <path className="eye-lid eye-lid-bottom" d="M20 120 A100 100 0 0 0 220 120 L195 120 A75 75 0 0 1 45 120Z" />
+      </svg>
       <div className="eye-caption">OPTICAL SENSOR <span>● TRACKING</span></div>
     </div>
   );
@@ -97,12 +159,19 @@ function speakWelcome() {
   window.speechSynthesis.speak(greeting);
 }
 
+function beginFogTransition() {
+  window.dispatchEvent(new CustomEvent('jarvis-transition', { detail: { active: true } }));
+}
+
+function endFogTransition() {
+  window.dispatchEvent(new CustomEvent('jarvis-transition', { detail: { active: false } }));
+}
+
 function App() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [nickname, setNickname] = useState('');
   const [isSignup, setIsSignup] = useState(true);
-  const [eyeClosed, setEyeClosed] = useState(false);
   const [message, setMessage] = useState('');
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(!authConfigured);
@@ -113,13 +182,14 @@ function App() {
   const [cameraOn, setCameraOn] = useState(false);
   const [handStatus, setHandStatus] = useState('CAMERA OFF');
   const [isDragging, setIsDragging] = useState(false);
+  const [credentialFocused, setCredentialFocused] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const landmarkerRef = useRef<import('@mediapipe/tasks-vision').HandLandmarker | null>(null);
   const animationRef = useRef<number>(0);
   const streamRef = useRef<MediaStream | null>(null);
   const cursorRef = useRef<HTMLDivElement>(null);
   const gestureCursorRef = useRef<HTMLDivElement>(null);
-  const handsRef = useRef({ x: 0.5, y: 0.5, pinching: false, spread: 0 });
+  const handsRef = useRef({ x: 0.5, y: 0.5, pinching: false, spread: 0, neutralSpread: 0, expanded: false });
 
   const goDashboard = useCallback(() => {
     const dashboard = document.getElementById('dashboard');
@@ -128,6 +198,13 @@ function App() {
       return;
     }
     setNavigationBusy(true);
+    beginFogTransition();
+    gsap.to(dashboard, {
+      scale: 1.015,
+      duration: 0.32,
+      ease: 'power2.in',
+      onComplete: () => gsap.set(dashboard, { scale: 1 }),
+    });
     try {
       gsap.killTweensOf(dashboard);
       gsap.set(dashboard, { autoAlpha: 1, y: 0 });
@@ -138,16 +215,17 @@ function App() {
       dashboard.style.visibility = 'visible';
       dashboard.style.transform = 'none';
     }
-    dashboard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    window.setTimeout(() => dashboard.scrollIntoView({ behavior: 'smooth', block: 'start' }), 260);
     window.setTimeout(() => {
       setNavigationBusy(false);
+      endFogTransition();
       try {
         ScrollTrigger.refresh();
       } catch (error) {
         console.error('Dashboard scroll position could not be refreshed.', error);
       }
     }, 900);
-    speakWelcome();
+    window.setTimeout(speakWelcome, 500);
   }, []);
 
   useEffect(() => {
@@ -178,11 +256,34 @@ function App() {
     const context = gsap.context(() => {
       const sections = gsap.utils.toArray<HTMLElement>('.reveal');
       sections.forEach((section) => {
+        const opening = section.classList.contains('auth-panel');
         gsap.fromTo(section, { autoAlpha: 0.35, y: 30 }, {
           autoAlpha: 1, y: 0, duration: 0.8, ease: 'power2.out',
           clearProps: 'opacity,visibility,transform',
           scrollTrigger: { trigger: section, start: 'top 92%', once: true, invalidateOnRefresh: true },
         });
+        if (opening) {
+          gsap.fromTo(section, { clipPath: 'inset(0 0 88% 0)', scale: 0.985 }, {
+            clipPath: 'inset(0 0 0% 0)',
+            scale: 1,
+            duration: 1.15,
+            ease: 'power3.out',
+            scrollTrigger: { trigger: section, start: 'top 90%', once: true },
+          });
+          gsap.fromTo(section.querySelectorAll('.auth-form label, .google-button, .divider, .auth-submit, .auth-toggle, .demo-link'),
+            { autoAlpha: 0, y: 9 },
+            {
+              autoAlpha: 1,
+              y: 0,
+              duration: 0.46,
+              stagger: 0.065,
+              delay: 0.32,
+              ease: 'power2.out',
+              clearProps: 'opacity,visibility,transform',
+              scrollTrigger: { trigger: section, start: 'top 90%', once: true },
+            },
+          );
+        }
       });
       ScrollTrigger.create({
         trigger: '#reactor',
@@ -202,6 +303,14 @@ function App() {
   }, []);
 
   useEffect(() => {
+    if (!user) return undefined;
+    const entrance = gsap.fromTo('.signed-in', { autoAlpha: 0, y: 12 }, {
+      autoAlpha: 1, y: 0, duration: 0.45, ease: 'power2.out', clearProps: 'opacity,visibility,transform',
+    });
+    return () => { entrance.kill(); };
+  }, [user]);
+
+  useEffect(() => {
     if (!cameraOn) return undefined;
     let stopped = false;
     const run = async () => {
@@ -211,75 +320,138 @@ function App() {
           video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
         });
         if (stopped || !videoRef.current) return;
+        setHandStatus('LOADING LOCAL HAND TRACKING MODEL');
         videoRef.current.srcObject = streamRef.current;
         await videoRef.current.play();
+        if (stopped) {
+          streamRef.current.getTracks().forEach((track) => track.stop());
+          return;
+        }
         const visionSdk = await import('@mediapipe/tasks-vision');
         const vision = await visionSdk.FilesetResolver.forVisionTasks(
           'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/wasm',
         );
-        landmarkerRef.current = await visionSdk.HandLandmarker.createFromOptions(vision, {
-          baseOptions: {
-            modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
-            delegate: 'GPU',
-          },
-          runningMode: 'VIDEO',
+        const handOptions = {
+          runningMode: 'VIDEO' as const,
           numHands: 2,
           minHandDetectionConfidence: 0.55,
           minTrackingConfidence: 0.55,
-        });
-        const detect = () => {
+        };
+        try {
+          landmarkerRef.current = await visionSdk.HandLandmarker.createFromOptions(vision, {
+            ...handOptions,
+            baseOptions: {
+              modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+              delegate: 'GPU',
+            },
+          });
+        } catch {
+          landmarkerRef.current = await visionSdk.HandLandmarker.createFromOptions(vision, {
+            ...handOptions,
+            baseOptions: {
+              modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+              delegate: 'CPU',
+            },
+          });
+          setHandStatus('CPU TRACKING · REDUCED PERFORMANCE');
+        }
+        if (stopped) {
+          landmarkerRef.current.close();
+          landmarkerRef.current = null;
+          streamRef.current?.getTracks().forEach((track) => track.stop());
+          streamRef.current = null;
+          return;
+        }
+        let lastFrameAt = 0;
+        const detect = (frameAt: number) => {
           if (stopped || !videoRef.current || !landmarkerRef.current) return;
-          const result = landmarkerRef.current.detectForVideo(videoRef.current, performance.now());
-          const hands = result.landmarks;
-          if (hands.length) {
-            const first = hands[0];
-            const index = first[8];
-            const thumb = first[4];
-            const pinching = Math.hypot(index.x - thumb.x, index.y - thumb.y) < 0.055;
-            const point = { x: (1 - index.x) * window.innerWidth, y: index.y * window.innerHeight };
-            handsRef.current.x += (point.x - handsRef.current.x) * 0.24;
-            handsRef.current.y += (point.y - handsRef.current.y) * 0.24;
-            const wasPinching = handsRef.current.pinching;
-            handsRef.current.pinching = pinching;
-            if (hands.length > 1) {
-              const second = hands[1];
-              const distance = Math.hypot(first[9].x - second[9].x, first[9].y - second[9].y);
-              handsRef.current.spread += (distance - handsRef.current.spread) * 0.2;
-              setExploded(distance > 0.58);
-              setHandStatus(distance > 0.58 ? 'TWO-HAND EXPANSION' : 'TWO HANDS · TRACKING');
+          if (frameAt - lastFrameAt < 33) {
+            animationRef.current = requestAnimationFrame(detect);
+            return;
+          }
+          lastFrameAt = frameAt;
+          try {
+            const result = landmarkerRef.current.detectForVideo(videoRef.current, frameAt);
+            const hands = result.landmarks;
+            if (hands.length) {
+              const first = hands[0];
+              const index = first[8];
+              const thumb = first[4];
+              const pinching = Math.hypot(index.x - thumb.x, index.y - thumb.y) < 0.055;
+              const rawPoint = { x: (1 - index.x) * window.innerWidth, y: index.y * window.innerHeight };
+              handsRef.current.x += (rawPoint.x - handsRef.current.x) * 0.24;
+              handsRef.current.y += (rawPoint.y - handsRef.current.y) * 0.24;
+              const point = { x: handsRef.current.x, y: handsRef.current.y };
+              const wasPinching = handsRef.current.pinching;
+              handsRef.current.pinching = pinching;
+              if (hands.length > 1) {
+                const second = hands[1];
+                const distance = Math.hypot(first[9].x - second[9].x, first[9].y - second[9].y);
+                if (handsRef.current.neutralSpread === 0) handsRef.current.neutralSpread = distance;
+                const spreadFromStart = distance - handsRef.current.neutralSpread;
+                if (spreadFromStart > 0.16) handsRef.current.expanded = true;
+                if (spreadFromStart < 0.08) handsRef.current.expanded = false;
+                setExploded(handsRef.current.expanded);
+                setHandStatus(handsRef.current.expanded ? 'TWO-HAND EXPANSION' : 'TWO HANDS · TRACKING');
+              } else {
+                handsRef.current.neutralSpread = 0;
+                handsRef.current.expanded = false;
+                setExploded(false);
+                setHandStatus(pinching ? 'PINCH · GRAB' : 'HAND TRACKING');
+              }
+              for (const cursor of [cursorRef.current, gestureCursorRef.current]) {
+                if (cursor) {
+                  cursor.style.left = `${point.x}px`;
+                  cursor.style.top = `${point.y}px`;
+                  cursor.style.opacity = '1';
+                }
+              }
+              window.dispatchEvent(new CustomEvent('jarvis-gesture', { detail: { ...point, pinching } }));
+              if (pinching !== wasPinching) {
+                setIsDragging(pinching);
+                if (pinching) {
+                  const target = document.elementFromPoint(point.x, point.y)?.closest('button, a');
+                  target?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+                }
+              }
             } else {
+              if (cursorRef.current) cursorRef.current.style.opacity = '0';
+              if (gestureCursorRef.current) gestureCursorRef.current.style.opacity = '0';
+              window.dispatchEvent(new CustomEvent('jarvis-gesture', { detail: { x: 0, y: 0, pinching: false } }));
+              if (handsRef.current.pinching) setIsDragging(false);
+              handsRef.current.pinching = false;
+              handsRef.current.neutralSpread = 0;
+              handsRef.current.expanded = false;
               setExploded(false);
-              setHandStatus(pinching ? 'PINCH · GRAB' : 'HAND TRACKING');
+              setHandStatus('SHOW YOUR HAND');
             }
-            for (const cursor of [cursorRef.current, gestureCursorRef.current]) {
-              if (cursor) {
-                cursor.style.left = `${point.x}px`;
-                cursor.style.top = `${point.y}px`;
-                cursor.style.opacity = '1';
-              }
-            }
-            window.dispatchEvent(new CustomEvent('jarvis-gesture', { detail: { ...point, pinching } }));
-            if (pinching !== wasPinching) {
-              setIsDragging(pinching);
-              if (pinching) {
-                const target = document.elementFromPoint(point.x, point.y)?.closest('button, a');
-                target?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
-              }
-            }
-          } else {
-            if (cursorRef.current) cursorRef.current.style.opacity = '0';
-            if (gestureCursorRef.current) gestureCursorRef.current.style.opacity = '0';
-            window.dispatchEvent(new CustomEvent('jarvis-gesture', { detail: { x: 0, y: 0, pinching: false } }));
-            if (handsRef.current.pinching) setIsDragging(false);
-            handsRef.current.pinching = false;
-            setHandStatus('SHOW YOUR HAND');
+          } catch (error) {
+            console.error('Local hand tracking frame failed.', error);
+            setCameraError('Hand tracking stopped unexpectedly. Turn it off and try again; mouse and touch still work.');
+            setCameraOn(false);
+            return;
           }
           animationRef.current = requestAnimationFrame(detect);
         };
         setHandStatus('SHOW YOUR HAND');
-        detect();
+        animationRef.current = requestAnimationFrame(detect);
       } catch (error) {
-        const detail = error instanceof Error ? error.message : 'Camera could not start.';
+        let detail = error instanceof Error ? error.message : 'Camera and local hand tracking could not start.';
+        if (error instanceof DOMException) {
+          if (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError') {
+            detail = 'Camera permission was denied. Allow camera access for this site in browser settings, then try again.';
+          } else if (error.name === 'NotFoundError' || error.name === 'DevicesNotFoundError') {
+            detail = 'No camera was found. Connect a camera or continue with mouse and touch controls.';
+          } else if (error.name === 'NotReadableError' || error.name === 'TrackStartError') {
+            detail = 'The camera is busy or unavailable. Close other apps using it and try again.';
+          }
+        } else if (error instanceof TypeError && !navigator.mediaDevices?.getUserMedia) {
+          detail = 'Camera access requires HTTPS and a browser that supports getUserMedia. Mouse and touch controls remain available.';
+        } else {
+          detail = `Hand tracking could not initialize: ${detail}. Check your connection to the model CDN and try again.`;
+        }
+        streamRef.current?.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
         setCameraError(detail);
         setCameraOn(false);
       }
@@ -372,7 +544,13 @@ function App() {
       return;
     }
     setCameraError('');
-    setCameraOn((active) => !active);
+    if (cameraOn) {
+      setHandStatus('CAMERA OFF');
+      setCameraOn(false);
+    } else {
+      setHandStatus('REQUESTING CAMERA ACCESS');
+      setCameraOn(true);
+    }
   };
 
   const signOut = async () => {
@@ -390,7 +568,7 @@ function App() {
 
   return (
     <main>
-      <div className="fog-layer" aria-hidden="true" />
+      <div className="fog-layer" style={{ '--fog-texture': `url("${import.meta.env.BASE_URL}fog-texture.svg")` } as React.CSSProperties} aria-hidden="true" />
       <FogBackground />
       <div className="noise-layer" aria-hidden="true" />
       <div ref={cursorRef} className="custom-cursor" aria-hidden="true">
@@ -420,7 +598,7 @@ function App() {
 
         <div className="hero-art reveal" aria-label="JARVIS X optical sensor illustration">
           <div className="orbit orbit-one" /><div className="orbit orbit-two" /><div className="orbit orbit-three" />
-          <div className="hero-eye"><Eye closed={eyeClosed} /></div>
+          <div className="hero-eye"><Eye closed={credentialFocused} /></div>
           <div className="hero-coordinate coord-top">OPTICAL SYSTEM <b>ACTIVE</b></div>
           <div className="hero-coordinate coord-bottom">42° 21' 18.2"N<br />71° 03' 27.8"W</div>
           <div className="hero-vertical">JX · PROTOTYPE 01</div>
@@ -436,13 +614,22 @@ function App() {
               <p className="panel-subtitle">Sign in to personalize your experience.</p>
               <button className="google-button" type="button" onClick={() => void googleLogin()} disabled={authBusy || !authReady} aria-busy={authBusy}><GoogleMark /> {authBusy ? 'Connecting securely…' : !authReady ? 'Initializing secure sign-in…' : 'Continue with Google'}</button>
               <div className="divider"><span /> OR WITH EMAIL <span /></div>
-              <form onSubmit={(event) => void handleAuth(event)} className="auth-form">
-                {isSignup && <label>YOUR NICKNAME<input onFocus={() => setEyeClosed(true)} onBlur={() => setEyeClosed(false)} autoComplete="nickname" value={nickname} onChange={(event) => setNickname(event.target.value)} placeholder="How should I address you?" maxLength={40} required /></label>}
-                <label>EMAIL ADDRESS<input onFocus={() => setEyeClosed(true)} onBlur={() => setEyeClosed(false)} type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" required /></label>
-                <label>ACCOUNT PASSWORD<input onFocus={() => setEyeClosed(true)} onBlur={() => setEyeClosed(false)} type="password" autoComplete={isSignup ? 'new-password' : 'current-password'} value={password} onChange={(event) => setPassword(event.target.value)} placeholder={isSignup ? 'At least 6 characters' : 'Your password'} minLength={6} required /></label>
+              <form
+                onSubmit={(event) => void handleAuth(event)}
+                className="auth-form"
+                onFocusCapture={() => setCredentialFocused(true)}
+                onBlurCapture={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                    window.setTimeout(() => setCredentialFocused(false), 100);
+                  }
+                }}
+              >
+                {isSignup && <label>YOUR NICKNAME<input autoComplete="nickname" value={nickname} onChange={(event) => setNickname(event.target.value)} placeholder="How should I address you?" maxLength={40} required /></label>}
+                <label>EMAIL ADDRESS<input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" required /></label>
+                <label>ACCOUNT PASSWORD<input type="password" autoComplete={isSignup ? 'new-password' : 'current-password'} value={password} onChange={(event) => setPassword(event.target.value)} placeholder={isSignup ? 'At least 6 characters' : 'Your password'} minLength={6} required /></label>
                 <button className="button button-primary auth-submit" type="submit" disabled={authBusy || !authReady} aria-busy={authBusy}>{authBusy ? <><span className="loading-spinner" /> CONNECTING…</> : !authReady ? 'INITIALIZING…' : isSignup ? 'CREATE ACCOUNT' : 'SIGN IN'} {!authBusy && <span>→</span>}</button>
               </form>
-              <p className="auth-toggle">{isSignup ? 'Already have an account?' : 'New to JARVIS X?'} <button type="button" onClick={() => { setIsSignup(!isSignup); setMessage(''); }}>{isSignup ? 'Sign in' : 'Create an account'}</button></p>
+              <p className="auth-toggle">{isSignup ? 'Already have an account?' : 'New to JARVIS X?'} <button type="button" onClick={() => { setIsSignup(!isSignup); setMessage(''); setCredentialFocused(false); }}>{isSignup ? 'Sign in' : 'Create an account'}</button></p>
               <button className="demo-link" type="button" onClick={goDashboard} disabled={navigationBusy}>{navigationBusy ? 'OPENING INTERFACE…' : 'EXPLORE THE PUBLIC DEMO'} <span>{navigationBusy ? <span className="loading-spinner" /> : '↗'}</span></button>
               {!authConfigured && <div className="config-note">AUTH SETUP REQUIRED FOR ACCOUNT ACCESS</div>}
             </>

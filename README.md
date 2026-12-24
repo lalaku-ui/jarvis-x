@@ -18,11 +18,14 @@ npm run preview
 
 The public demo works without Firebase. To enable real Google OAuth and email/password accounts:
 
-1. Create a Firebase project and register a web app.
-2. Enable **Google** and **Email/Password** providers in Firebase Authentication.
-3. Add the local development origin and the deployed GitHub Pages origin to Firebase's authorized domains.
-4. Copy `.env.example` to `.env.local`, then fill in the Firebase web-app configuration values. These browser configuration values identify the Firebase app; enforce sign-in and data access rules with Firebase's server-side security controls. Never put service-account credentials or private keys in this site.
-5. Restart the Vite server.
+1. At `console.firebase.google.com`, create a Firebase project and choose **Add app → Web** in Project settings → General.
+2. Open **Build → Authentication → Get started → Sign-in method**, enable **Google** (choose a support email) and **Email/Password**, and save each provider.
+3. In **Authentication → Settings → Authorized domains**, add `lalaku-ui.github.io` (the hostname only; do not include `https://` or `/jarvis-x/`). Add `localhost` for development if it is not already present.
+4. In **Project settings → General → Your apps → SDK setup and configuration**, copy the web app's `apiKey`, `authDomain`, `projectId`, and `appId`. Copy `.env.example` to `.env.local` and set those four values locally, then restart Vite.
+5. In the GitHub repository, open **Settings → Secrets and variables → Actions → Variables** and create `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, and `VITE_FIREBASE_APP_ID` with those matching values. Push or rerun **Deploy to GitHub Pages** to publish them into the static client bundle.
+6. In Google Cloud Console, confirm the Firebase-managed OAuth client has the GitHub Pages hostname listed in its authorized JavaScript origins if prompted by the OAuth setup.
+
+These are public browser-app identifiers, not private credentials. Restrict the API key by website referrer and the APIs you use. Never add Firebase Admin SDK service-account keys or private OAuth client secrets to browser code or GitHub Actions variables. Firebase Authentication enforces account authentication; configure server-side security rules before storing protected user data.
 
 Email/password authentication uses Firebase Authentication and its persistent browser session. Google sign-in uses Google's OAuth popup; this site never asks for or handles a Google password.
 
