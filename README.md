@@ -50,7 +50,7 @@ The workflow uses the official GitHub Pages artifact deployment actions. For str
 
 ## Desktop downloads
 
-The requested installer files were not included in the repository or in the supplied attachments. Download buttons are intentionally disabled until the actual files are added and checked. To enable downloads, place verified releases in `public/downloads/`, record checksums and signing status, and update the matching links in `src/App.tsx`. Do not advertise an application signature until it has been independently verified.
+Desktop downloads link directly to the `v1.0.0` GitHub Release assets. Their SHA-256 digests were compared with GitHub's published asset digests; the Windows file has a PE executable header, and the macOS file has a valid ZIP central directory. The publisher signatures have not been independently verified, and the installers were not executed.
 
 ## Browser and testing notes
 

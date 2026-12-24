@@ -187,8 +187,10 @@ function App() {
   const landmarkerRef = useRef<import('@mediapipe/tasks-vision').HandLandmarker | null>(null);
   const animationRef = useRef<number>(0);
   const streamRef = useRef<MediaStream | null>(null);
+  const trackingOnCpuRef = useRef(false);
   const cursorRef = useRef<HTMLDivElement>(null);
   const gestureCursorRef = useRef<HTMLDivElement>(null);
+  const handSeenRef = useRef(false);
   const handsRef = useRef({ x: 0.5, y: 0.5, pinching: false, spread: 0, neutralSpread: 0, expanded: false });
 
   const goDashboard = useCallback(() => {
@@ -199,16 +201,16 @@ function App() {
     }
     setNavigationBusy(true);
     beginFogTransition();
-    gsap.to(dashboard, {
-      scale: 1.015,
-      duration: 0.32,
-      ease: 'power2.in',
-      onComplete: () => gsap.set(dashboard, { scale: 1 }),
-    });
     try {
       gsap.killTweensOf(dashboard);
-      gsap.set(dashboard, { autoAlpha: 1, y: 0 });
+      gsap.set(dashboard, { autoAlpha: 1, y: 0, scale: 1 });
       ScrollTrigger.refresh();
+      gsap.fromTo(dashboard, { scale: 0.985 }, {
+        scale: 1,
+        duration: 0.7,
+        ease: 'power3.out',
+        clearProps: 'scale',
+      });
     } catch (error) {
       console.error('Dashboard transition animation failed.', error);
       dashboard.style.opacity = '1';
@@ -315,11 +317,16 @@ function App() {
     let stopped = false;
     const run = async () => {
       try {
+        trackingOnCpuRef.current = false;
         streamRef.current = await navigator.mediaDevices.getUserMedia({
           audio: false,
           video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
         });
-        if (stopped || !videoRef.current) return;
+        if (stopped || !videoRef.current) {
+          streamRef.current.getTracks().forEach((track) => track.stop());
+          streamRef.current = null;
+          return;
+        }
         setHandStatus('LOADING LOCAL HAND TRACKING MODEL');
         videoRef.current.srcObject = streamRef.current;
         await videoRef.current.play();
@@ -345,7 +352,9 @@ function App() {
               delegate: 'GPU',
             },
           });
-        } catch {
+        } catch (error) {
+          console.info('MediaPipe GPU delegate unavailable; falling back to CPU processing.', error);
+          trackingOnCpuRef.current = true;
           landmarkerRef.current = await visionSdk.HandLandmarker.createFromOptions(vision, {
             ...handOptions,
             baseOptions: {
@@ -379,8 +388,14 @@ function App() {
               const thumb = first[4];
               const pinching = Math.hypot(index.x - thumb.x, index.y - thumb.y) < 0.055;
               const rawPoint = { x: (1 - index.x) * window.innerWidth, y: index.y * window.innerHeight };
-              handsRef.current.x += (rawPoint.x - handsRef.current.x) * 0.24;
-              handsRef.current.y += (rawPoint.y - handsRef.current.y) * 0.24;
+              if (!handSeenRef.current) {
+                handsRef.current.x = rawPoint.x;
+                handsRef.current.y = rawPoint.y;
+                handSeenRef.current = true;
+              } else {
+                handsRef.current.x += (rawPoint.x - handsRef.current.x) * 0.24;
+                handsRef.current.y += (rawPoint.y - handsRef.current.y) * 0.24;
+              }
               const point = { x: handsRef.current.x, y: handsRef.current.y };
               const wasPinching = handsRef.current.pinching;
               handsRef.current.pinching = pinching;
@@ -392,12 +407,15 @@ function App() {
                 if (spreadFromStart > 0.16) handsRef.current.expanded = true;
                 if (spreadFromStart < 0.08) handsRef.current.expanded = false;
                 setExploded(handsRef.current.expanded);
-                setHandStatus(handsRef.current.expanded ? 'TWO-HAND EXPANSION' : 'TWO HANDS · TRACKING');
+                const status = handsRef.current.expanded ? 'TWO-HAND EXPANSION' : 'TWO HANDS · TRACKING';
+                setHandStatus(trackingOnCpuRef.current ? `${status} · CPU` : status);
               } else {
                 handsRef.current.neutralSpread = 0;
                 handsRef.current.expanded = false;
+                handSeenRef.current = false;
                 setExploded(false);
-                setHandStatus(pinching ? 'PINCH · GRAB' : 'HAND TRACKING');
+                const status = pinching ? 'PINCH · GRAB' : 'HAND TRACKING';
+                setHandStatus(trackingOnCpuRef.current ? `${status} · CPU` : status);
               }
               for (const cursor of [cursorRef.current, gestureCursorRef.current]) {
                 if (cursor) {
@@ -423,7 +441,7 @@ function App() {
               handsRef.current.neutralSpread = 0;
               handsRef.current.expanded = false;
               setExploded(false);
-              setHandStatus('SHOW YOUR HAND');
+              setHandStatus(trackingOnCpuRef.current ? 'SHOW YOUR HAND · CPU MODE' : 'SHOW YOUR HAND');
             }
           } catch (error) {
             console.error('Local hand tracking frame failed.', error);
@@ -433,7 +451,7 @@ function App() {
           }
           animationRef.current = requestAnimationFrame(detect);
         };
-        setHandStatus('SHOW YOUR HAND');
+        setHandStatus(trackingOnCpuRef.current ? 'SHOW YOUR HAND · CPU MODE' : 'SHOW YOUR HAND');
         animationRef.current = requestAnimationFrame(detect);
       } catch (error) {
         let detail = error instanceof Error ? error.message : 'Camera and local hand tracking could not start.';
@@ -698,8 +716,22 @@ function App() {
       <section className="download-section section-shell reveal" id="download">
         <div className="download-heading"><div><div className="eyebrow"><span className="eyebrow-line" /> TAKE IT WITH YOU <span className="eyebrow-index">04 / 04</span></div><h2>The next move<br /><span>is yours.</span></h2></div><p>JARVIS X for your desktop.<br />Native application downloads will appear here when verified builds are supplied.</p></div>
         <div className="download-grid">
-          <DownloadCard system="WINDOWS" name="Windows" icon={<WindowsMark />} filename="Jarvis_Yangilash(1).exe" />
-          <DownloadCard system="MACOS" name="macOS" icon={<AppleMark />} filename="Jarvis_Mac(2).zip" />
+          <DownloadCard
+            system="WINDOWS"
+            name="Windows"
+            icon={<WindowsMark />}
+            filename="Jarvis_Windows.exe"
+            href="https://github.com/lalaku-ui/jarvis-x/releases/download/v1.0.0/Jarvis_Windows.exe"
+            sha256="08b1de8459488a329bf9773199060525d880747776a72e9e7ef91a80cbcaec73"
+          />
+          <DownloadCard
+            system="MACOS"
+            name="macOS"
+            icon={<AppleMark />}
+            filename="Jarvis_Mac.zip"
+            href="https://github.com/lalaku-ui/jarvis-x/releases/download/v1.0.0/Jarvis_Mac.zip"
+            sha256="f159de92bd08d23d3878b14833e92922667d53706d514b0f013fde1341d70e7d"
+          />
         </div>
         <footer className="footer"><a className="wordmark" href="#home">J<span>X</span></a><span>DESIGNED FOR THE CURIOUS.</span><span>© 2026 JARVIS X</span><a href="#home">BACK TO TOP ↑</a></footer>
       </section>
@@ -707,16 +739,28 @@ function App() {
   );
 }
 
-function DownloadCard({ system, name, icon, filename }: { system: string; name: string; icon: React.ReactNode; filename: string }) {
+function DownloadCard({ system, name, icon, filename, href, sha256 }: {
+  system: string;
+  name: string;
+  icon: React.ReactNode;
+  filename: string;
+  href: string;
+  sha256: string;
+}) {
   return (
     <article className="download-card">
-      <div className="download-top"><span>{system} / DESKTOP</span><span className="download-state">BUILD NOT AVAILABLE</span></div>
+      <div className="download-top"><span>{system} / DESKTOP</span><span className="download-state">RELEASE 1.0.0</span></div>
       <div className="download-icon">{icon}</div>
       <h3>{name}</h3>
-      <p>Download unavailable. The requested application file has not been supplied to this repository.</p>
-      <button className="download-button" type="button" disabled aria-disabled="true">FILE NOT PROVIDED <span>↗</span></button>
-      <div className="download-file"><span>EXPECTED FILE</span><span>{filename}</span></div>
-      <div className="signature-note">APPLICATION SIGNATURE AND FILE INTEGRITY: NOT VERIFIED</div>
+      <p>Download the JARVIS X desktop release for {name}. File integrity was checked against the GitHub Release SHA-256 digest.</p>
+      <a className="download-button" href={href} download>
+        DOWNLOAD FOR {system} <span>↗</span>
+      </a>
+      <div className="download-file"><span>RELEASE ASSET</span><span>{filename}</span></div>
+      <details className="integrity-details">
+        <summary>SHA-256 VERIFIED · SIGNATURE NOT VERIFIED</summary>
+        <code>{sha256}</code>
+      </details>
     </article>
   );
 }
