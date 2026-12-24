@@ -1,0 +1,471 @@
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { gsap } from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
+import type { User, Auth } from 'firebase/auth';
+import type { ReactorProps } from './Reactor3D';
+import FogBackground from './FogBackground';
+
+gsap.registerPlugin(ScrollTrigger);
+const Reactor3D = lazy(() => import('./Reactor3D'));
+
+const firebaseConfig = {
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID,
+};
+const authConfigured = Object.values(firebaseConfig).every(Boolean);
+let firebaseAuthPromise: Promise<Auth | null> | null = null;
+async function getFirebaseAuth() {
+  if (!authConfigured) return null;
+  firebaseAuthPromise ??= Promise.all([import('firebase/app'), import('firebase/auth')]).then(([appSdk, authSdk]) => {
+    const app = appSdk.getApps()[0] ?? appSdk.initializeApp(firebaseConfig);
+    return authSdk.getAuth(app);
+  });
+  return firebaseAuthPromise;
+}
+
+function Eye({ closed = false }: { closed?: boolean }) {
+  const [look, setLook] = useState({ x: 0, y: 0 });
+  useEffect(() => {
+    const move = (event: MouseEvent) => setLook({
+      x: Math.max(-8, Math.min(8, (event.clientX / window.innerWidth - 0.5) * 16)),
+      y: Math.max(-5, Math.min(5, (event.clientY / window.innerHeight - 0.5) * 10)),
+    });
+    window.addEventListener('mousemove', move);
+    return () => window.removeEventListener('mousemove', move);
+  }, []);
+  return (
+    <div className={`robot-eye ${closed ? 'is-closed' : ''}`} aria-label="Animated JARVIS optical sensor">
+      <div className="eye-housing">
+        <div className="eye-ring eye-ring-outer" />
+        <div className="eye-ring eye-ring-inner" />
+        <div className="eye-lens" style={{ transform: `translate(${look.x}px, ${look.y}px)` }}>
+          <span />
+        </div>
+        <i className="eye-glint" />
+      </div>
+      <div className="eye-caption">OPTICAL SENSOR <span>● TRACKING</span></div>
+    </div>
+  );
+}
+
+function Reactor(props: ReactorProps) {
+  const [inView, setInView] = useState(false);
+  const container = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!container.current || !('IntersectionObserver' in window)) {
+      setInView(true);
+      return undefined;
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        setInView(true);
+        observer.disconnect();
+      }
+    }, { rootMargin: '160px' });
+    observer.observe(container.current);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <div ref={container} className="reactor-lazy-slot">
+      {inView ? <Suspense fallback={<div className="fallback-reactor"><span /><span /><span /></div>}><Reactor3D {...props} /></Suspense> : <div className="fallback-reactor"><span /><span /><span /></div>}
+    </div>
+  );
+}
+
+function speakWelcome() {
+  if (!('speechSynthesis' in window)) return;
+  window.speechSynthesis.cancel();
+  const greeting = new SpeechSynthesisUtterance('Добро пожаловать, сэр.');
+  greeting.lang = 'ru-RU';
+  greeting.rate = 0.9;
+  const russianVoice = window.speechSynthesis.getVoices().find((voice) => voice.lang.toLowerCase().startsWith('ru'));
+  if (russianVoice) greeting.voice = russianVoice;
+  window.speechSynthesis.speak(greeting);
+}
+
+function App() {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [nickname, setNickname] = useState('');
+  const [isSignup, setIsSignup] = useState(true);
+  const [eyeClosed, setEyeClosed] = useState(false);
+  const [message, setMessage] = useState('');
+  const [user, setUser] = useState<User | null>(null);
+  const [exploded, setExploded] = useState(false);
+  const [cameraOn, setCameraOn] = useState(false);
+  const [handStatus, setHandStatus] = useState('CAMERA OFF');
+  const [isDragging, setIsDragging] = useState(false);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const landmarkerRef = useRef<import('@mediapipe/tasks-vision').HandLandmarker | null>(null);
+  const animationRef = useRef<number>(0);
+  const streamRef = useRef<MediaStream | null>(null);
+  const cursorRef = useRef<HTMLDivElement>(null);
+  const gestureCursorRef = useRef<HTMLDivElement>(null);
+  const handsRef = useRef({ x: 0.5, y: 0.5, pinching: false, spread: 0 });
+
+  const goDashboard = useCallback(() => {
+    document.getElementById('dashboard')?.scrollIntoView({ behavior: 'smooth' });
+    speakWelcome();
+  }, []);
+
+  useEffect(() => {
+    if (!authConfigured) return undefined;
+    let unsubscribe: (() => void) | undefined;
+    let disposed = false;
+    void getFirebaseAuth().then(async (auth) => {
+      if (!auth || disposed) return;
+      const authSdk = await import('firebase/auth');
+      await authSdk.setPersistence(auth, authSdk.browserLocalPersistence);
+      if (!disposed) unsubscribe = auth.onAuthStateChanged((nextUser) => setUser(nextUser));
+    }).catch((error: unknown) => {
+      setMessage(error instanceof Error ? error.message : 'Authentication could not initialize.');
+    });
+    return () => { disposed = true; unsubscribe?.(); };
+  }, []);
+
+  useEffect(() => {
+    const sections = gsap.utils.toArray<HTMLElement>('.reveal');
+    sections.forEach((section) => {
+      gsap.fromTo(section, { opacity: 0.25, y: 34 }, {
+        opacity: 1, y: 0, duration: 0.8, ease: 'power2.out',
+        scrollTrigger: { trigger: section, start: 'top 88%', once: true },
+      });
+    });
+    ScrollTrigger.refresh();
+    const reactorTrigger = ScrollTrigger.create({
+      trigger: '#reactor',
+      start: 'top 70%',
+      end: 'bottom 38%',
+      onEnter: () => setExploded(true),
+      onLeaveBack: () => setExploded(false),
+      onLeave: () => setExploded(false),
+      onEnterBack: () => setExploded(true),
+    });
+    return () => { reactorTrigger.kill(); ScrollTrigger.getAll().forEach((trigger) => trigger.kill()); };
+  }, []);
+
+  useEffect(() => {
+    if (!cameraOn) return undefined;
+    let stopped = false;
+    const run = async () => {
+      try {
+        streamRef.current = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+        });
+        if (stopped || !videoRef.current) return;
+        videoRef.current.srcObject = streamRef.current;
+        await videoRef.current.play();
+        const visionSdk = await import('@mediapipe/tasks-vision');
+        const vision = await visionSdk.FilesetResolver.forVisionTasks(
+          'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/wasm',
+        );
+        landmarkerRef.current = await visionSdk.HandLandmarker.createFromOptions(vision, {
+          baseOptions: {
+            modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+            delegate: 'GPU',
+          },
+          runningMode: 'VIDEO',
+          numHands: 2,
+          minHandDetectionConfidence: 0.55,
+          minTrackingConfidence: 0.55,
+        });
+        const detect = () => {
+          if (stopped || !videoRef.current || !landmarkerRef.current) return;
+          const result = landmarkerRef.current.detectForVideo(videoRef.current, performance.now());
+          const hands = result.landmarks;
+          if (hands.length) {
+            const first = hands[0];
+            const index = first[8];
+            const thumb = first[4];
+            const pinching = Math.hypot(index.x - thumb.x, index.y - thumb.y) < 0.055;
+            const point = { x: (1 - index.x) * window.innerWidth, y: index.y * window.innerHeight };
+            handsRef.current.x += (point.x - handsRef.current.x) * 0.24;
+            handsRef.current.y += (point.y - handsRef.current.y) * 0.24;
+            const wasPinching = handsRef.current.pinching;
+            handsRef.current.pinching = pinching;
+            if (hands.length > 1) {
+              const second = hands[1];
+              const distance = Math.hypot(first[9].x - second[9].x, first[9].y - second[9].y);
+              handsRef.current.spread += (distance - handsRef.current.spread) * 0.2;
+              setExploded(distance > 0.58);
+              setHandStatus(distance > 0.58 ? 'TWO-HAND EXPANSION' : 'TWO HANDS · TRACKING');
+            } else {
+              setExploded(false);
+              setHandStatus(pinching ? 'PINCH · GRAB' : 'HAND TRACKING');
+            }
+            for (const cursor of [cursorRef.current, gestureCursorRef.current]) {
+              if (cursor) {
+                cursor.style.left = `${point.x}px`;
+                cursor.style.top = `${point.y}px`;
+                cursor.style.opacity = '1';
+              }
+            }
+            window.dispatchEvent(new CustomEvent('jarvis-gesture', { detail: { ...point, pinching } }));
+            if (pinching !== wasPinching) {
+              setIsDragging(pinching);
+              if (pinching) {
+                const target = document.elementFromPoint(point.x, point.y)?.closest('button, a');
+                target?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+              }
+            }
+          } else {
+            if (cursorRef.current) cursorRef.current.style.opacity = '0';
+            if (gestureCursorRef.current) gestureCursorRef.current.style.opacity = '0';
+            window.dispatchEvent(new CustomEvent('jarvis-gesture', { detail: { x: 0, y: 0, pinching: false } }));
+            if (handsRef.current.pinching) setIsDragging(false);
+            handsRef.current.pinching = false;
+            setHandStatus('SHOW YOUR HAND');
+          }
+          animationRef.current = requestAnimationFrame(detect);
+        };
+        setHandStatus('SHOW YOUR HAND');
+        detect();
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : 'Camera could not start.';
+        setMessage(detail);
+        setCameraOn(false);
+      }
+    };
+    void run();
+    return () => {
+      stopped = true;
+      cancelAnimationFrame(animationRef.current);
+      landmarkerRef.current?.close();
+      landmarkerRef.current = null;
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    };
+  }, [cameraOn]);
+
+  useEffect(() => {
+    const trackMouse = (event: MouseEvent) => {
+      if (cameraOn) return;
+      if (cursorRef.current) {
+        cursorRef.current.style.left = `${event.clientX}px`;
+        cursorRef.current.style.top = `${event.clientY}px`;
+        cursorRef.current.style.opacity = '1';
+      }
+    };
+    window.addEventListener('mousemove', trackMouse);
+    return () => window.removeEventListener('mousemove', trackMouse);
+  }, [cameraOn]);
+
+  const handleAuth = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setMessage('');
+    try {
+      const auth = await getFirebaseAuth();
+      if (!auth) {
+        setMessage('Secure sign-in is not configured yet. Add Firebase settings using .env.example; the public demo remains available below.');
+        return;
+      }
+      if (isSignup) {
+        if (!nickname.trim()) throw new Error('Choose a nickname to continue.');
+        const authSdk = await import('firebase/auth');
+        const credential = await authSdk.createUserWithEmailAndPassword(auth, email, password);
+        await authSdk.updateProfile(credential.user, { displayName: nickname.trim() });
+        setUser(credential.user);
+      } else {
+        const authSdk = await import('firebase/auth');
+        const credential = await authSdk.signInWithEmailAndPassword(auth, email, password);
+        setUser(credential.user);
+      }
+      goDashboard();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Authentication failed. Please try again.');
+    }
+  };
+
+  const googleLogin = async () => {
+    try {
+      const auth = await getFirebaseAuth();
+      if (!auth) {
+        setMessage('Google sign-in is not configured. Add Firebase settings and enable Google Authentication to continue.');
+        return;
+      }
+      const authSdk = await import('firebase/auth');
+      const credential = await authSdk.signInWithPopup(auth, new authSdk.GoogleAuthProvider());
+      setUser(credential.user);
+      goDashboard();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Google sign-in failed.');
+    }
+  };
+
+  const toggleCamera = () => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setMessage('Camera access is not available in this browser. Mouse and touch controls still work.');
+      return;
+    }
+    setCameraOn((active) => !active);
+  };
+
+  const signOut = async () => {
+    const auth = await getFirebaseAuth();
+    if (auth) {
+      const authSdk = await import('firebase/auth');
+      await authSdk.signOut(auth);
+    }
+    setUser(null);
+  };
+
+  return (
+    <main>
+      <div className="fog-layer" aria-hidden="true" />
+      <FogBackground />
+      <div className="noise-layer" aria-hidden="true" />
+      <div ref={cursorRef} className="custom-cursor" aria-hidden="true">
+        <span />
+      </div>
+      {cameraOn && <div ref={gestureCursorRef} className="gesture-cursor" aria-hidden="true"><span /></div>}
+      <video ref={videoRef} className="camera-preview" muted playsInline />
+      <header className="topbar">
+        <a className="wordmark" href="#home" aria-label="JARVIS X home">J<span>X</span></a>
+        <nav aria-label="Main navigation">
+          <a href="#interface">INTERFACE</a><a href="#reactor">REACTOR</a><a href="#download">DOWNLOAD</a>
+        </nav>
+        <div className="top-status"><span className="status-light" /> SYSTEM ONLINE</div>
+      </header>
+
+      <section className="hero section-shell" id="home">
+        <div className="hero-copy reveal">
+          <div className="eyebrow"><span className="eyebrow-line" /> PERSONAL INTERFACE <span className="eyebrow-index">NO. 01 / 04</span></div>
+          <h1>Meet your<br /><span>next interface.</span></h1>
+          <p className="hero-description">A more personal way to explore. An interface built around curiosity, interaction, and the details in between.</p>
+          <div className="hero-actions">
+            <a className="button button-primary" href="#interface">INITIALIZE INTERFACE <span>↗</span></a>
+            <a className="text-link" href="#reactor">EXPLORE THE REACTOR <span>↓</span></a>
+          </div>
+          <div className="hero-footnote"><span>01</span> AN INTERACTIVE WEB EXPERIENCE <i /> BUILT FOR THE CURIOUS</div>
+        </div>
+
+        <div className="hero-art reveal" aria-label="JARVIS X optical sensor illustration">
+          <div className="orbit orbit-one" /><div className="orbit orbit-two" /><div className="orbit orbit-three" />
+          <div className="hero-eye"><Eye closed={eyeClosed} /></div>
+          <div className="hero-coordinate coord-top">OPTICAL SYSTEM <b>ACTIVE</b></div>
+          <div className="hero-coordinate coord-bottom">42° 21' 18.2"N<br />71° 03' 27.8"W</div>
+          <div className="hero-vertical">JX · PROTOTYPE 01</div>
+        </div>
+
+        <div className="auth-panel reveal" id="interface">
+          <div className="panel-heading">
+            <div><span className="tiny-label">IDENTITY ACCESS</span><h2>{user ? `Welcome, ${user.displayName || 'operator'}.` : 'Your interface.'}</h2></div>
+            <div className="panel-orb">JX</div>
+          </div>
+          {!user ? (
+            <>
+              <p className="panel-subtitle">Sign in to personalize your experience.</p>
+              <button className="google-button" type="button" onClick={() => void googleLogin()}><GoogleMark /> Continue with Google</button>
+              <div className="divider"><span /> OR WITH EMAIL <span /></div>
+              <form onSubmit={(event) => void handleAuth(event)} className="auth-form">
+                {isSignup && <label>YOUR NICKNAME<input onFocus={() => setEyeClosed(true)} onBlur={() => setEyeClosed(false)} autoComplete="nickname" value={nickname} onChange={(event) => setNickname(event.target.value)} placeholder="How should I address you?" maxLength={40} required /></label>}
+                <label>EMAIL ADDRESS<input onFocus={() => setEyeClosed(true)} onBlur={() => setEyeClosed(false)} type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" required /></label>
+                <label>ACCOUNT PASSWORD<input onFocus={() => setEyeClosed(true)} onBlur={() => setEyeClosed(false)} type="password" autoComplete={isSignup ? 'new-password' : 'current-password'} value={password} onChange={(event) => setPassword(event.target.value)} placeholder={isSignup ? 'At least 6 characters' : 'Your password'} minLength={6} required /></label>
+                <button className="button button-primary auth-submit" type="submit">{isSignup ? 'CREATE ACCOUNT' : 'SIGN IN'} <span>→</span></button>
+              </form>
+              <p className="auth-toggle">{isSignup ? 'Already have an account?' : 'New to JARVIS X?'} <button type="button" onClick={() => { setIsSignup(!isSignup); setMessage(''); }}>{isSignup ? 'Sign in' : 'Create an account'}</button></p>
+              <button className="demo-link" type="button" onClick={goDashboard}>EXPLORE THE PUBLIC DEMO <span>↗</span></button>
+              {!authConfigured && <div className="config-note">AUTH SETUP REQUIRED FOR ACCOUNT ACCESS</div>}
+            </>
+          ) : (
+            <div className="signed-in">
+              <p className="panel-subtitle">{user.email}</p>
+              <button className="button button-primary auth-submit" type="button" onClick={goDashboard}>ENTER INTERFACE <span>→</span></button>
+              <button className="text-link" onClick={() => void signOut()}>SIGN OUT</button>
+            </div>
+          )}
+          {message && <p className="feedback" role="status">{message}</p>}
+        </div>
+        <div className="hero-index">FIG. 001 <span>JARVIS X / INTERFACE</span></div>
+      </section>
+
+      <section className="dashboard section-shell reveal" id="dashboard">
+        <div className="section-heading">
+          <div><div className="eyebrow"><span className="eyebrow-line" /> SYSTEM OVERVIEW <span className="eyebrow-index">02 / 04</span></div><h2>A little more<br /><span>in your hands.</span></h2></div>
+          <p>Explore a responsive 3D arc reactor. Rotate it by hand, expand its layers, or take a closer look on any screen.</p>
+        </div>
+        <div className="dashboard-layout">
+          <aside className="data-rail">
+            <div className="data-block"><span className="tiny-label">INTERFACE STATUS</span><strong><i className="status-light" /> ALL SYSTEMS READY</strong><small>PUBLIC DEMO MODE</small></div>
+            <div className="data-block"><span className="tiny-label">INPUT SOURCE</span><strong>{cameraOn ? handStatus : 'POINTER / TOUCH'}</strong><small>{cameraOn ? 'CAMERA PROCESSED LOCALLY' : 'NO CAMERA REQUIRED'}</small></div>
+            <div className="data-block graph-block"><span className="tiny-label">REACTOR OUTPUT</span><div className="graph-value">92.8<small>%</small></div><svg viewBox="0 0 180 54" role="img" aria-label="Decorative reactor output graph"><path d="M0 43 18 35 31 39 47 18 62 31 78 12 92 27 107 23 122 37 137 19 153 25 166 8 180 12" /></svg><small>LIVE VISUALIZATION · DEMO DATA</small></div>
+          </aside>
+          <div className="reactor-stage">
+            <div className="stage-label"><span>ARC REACTOR / MODEL 01</span><span>INTERACTIVE 3D</span></div>
+            <Reactor exploded={exploded} dragging={isDragging} onPointerDown={() => setIsDragging(true)} onPointerUp={() => setIsDragging(false)} />
+            <div className="stage-baseline"><span>ROTATION ENABLED</span><span>DRAG · PINCH · TOUCH</span></div>
+          </div>
+          <aside className="control-rail">
+            <Eye />
+            <button className={`camera-button ${cameraOn ? 'active' : ''}`} type="button" onClick={toggleCamera}>
+              <span className="camera-icon">{cameraOn ? '◉' : '◎'}</span>{cameraOn ? 'DISABLE CAMERA' : 'ENABLE HAND TRACKING'}<span className="camera-arrow">→</span>
+            </button>
+            <p className="privacy-note">Camera access is optional. Hand tracking runs in your browser; video is not uploaded.</p>
+            <button className="sound-button" type="button" onClick={speakWelcome}>▶ &nbsp; PLAY SYSTEM GREETING</button>
+            {cameraOn && <button className="camera-disable" onClick={() => setCameraOn(false)}>TURN CAMERA OFF</button>}
+          </aside>
+        </div>
+        <div className="dashboard-footer"><span><i className="status-light" /> {cameraOn ? handStatus : user ? `AUTHENTICATED · ${user.displayName || user.email}` : 'DEMO SESSION · PUBLIC ACCESS'}</span><span>VERIFIED FEATURES: 3D VIEW · HAND TRACKING · SPEECH</span></div>
+      </section>
+
+      <section className="reactor-section section-shell reveal" id="reactor">
+        <div className="reactor-title">
+          <div className="eyebrow"><span className="eyebrow-line" /> ASSEMBLY / 001 <span className="eyebrow-index">03 / 04</span></div>
+          <h2>Made to be<br /><span>taken apart.</span></h2>
+          <p>Every layer has its own orbit. Pull the assembly open and inspect it from every angle.</p>
+          <button className={`button ${exploded ? 'button-active' : 'button-primary'}`} onClick={() => setExploded(!exploded)}>
+            {exploded ? 'REASSEMBLE REACTOR' : 'EXPLODE THE ASSEMBLY'} <span>{exploded ? '↻' : '↗'}</span>
+          </button>
+          <div className="gesture-hint"><span className="gesture-symbol">⌁</span> TWO HANDS APART TO EXPAND<br />BRING THEM TOGETHER TO REASSEMBLE</div>
+        </div>
+        <div className="large-reactor">
+          <Reactor exploded={exploded} dragging={isDragging} onPointerDown={() => setIsDragging(true)} onPointerUp={() => setIsDragging(false)} />
+          <div className="reactor-callout callout-a"><span>01 /</span> OUTER CONTAINMENT RING</div>
+          <div className="reactor-callout callout-b"><span>02 /</span> PHOTONIC CORE</div>
+          <div className="reactor-callout callout-c"><span>03 /</span> MAGNETIC ASSEMBLY</div>
+          <div className="large-reactor-label">ARC REACTOR / DIGITAL TWIN<br />DRAG TO INSPECT · 360° VIEW</div>
+        </div>
+      </section>
+
+      <section className="download-section section-shell reveal" id="download">
+        <div className="download-heading"><div><div className="eyebrow"><span className="eyebrow-line" /> TAKE IT WITH YOU <span className="eyebrow-index">04 / 04</span></div><h2>The next move<br /><span>is yours.</span></h2></div><p>JARVIS X for your desktop.<br />Native application downloads will appear here when verified builds are supplied.</p></div>
+        <div className="download-grid">
+          <DownloadCard system="WINDOWS" name="Windows" icon={<WindowsMark />} filename="Jarvis_Yangilash(1).exe" />
+          <DownloadCard system="MACOS" name="macOS" icon={<AppleMark />} filename="Jarvis_Mac(2).zip" />
+        </div>
+        <footer className="footer"><a className="wordmark" href="#home">J<span>X</span></a><span>DESIGNED FOR THE CURIOUS.</span><span>© 2026 JARVIS X</span><a href="#home">BACK TO TOP ↑</a></footer>
+      </section>
+    </main>
+  );
+}
+
+function DownloadCard({ system, name, icon, filename }: { system: string; name: string; icon: React.ReactNode; filename: string }) {
+  return (
+    <article className="download-card">
+      <div className="download-top"><span>{system} / DESKTOP</span><span className="download-state">BUILD NOT AVAILABLE</span></div>
+      <div className="download-icon">{icon}</div>
+      <h3>{name}</h3>
+      <p>Download unavailable. The requested application file has not been supplied to this repository.</p>
+      <button className="download-button" type="button" disabled aria-disabled="true">FILE NOT PROVIDED <span>↗</span></button>
+      <div className="download-file"><span>EXPECTED FILE</span><span>{filename}</span></div>
+      <div className="signature-note">APPLICATION SIGNATURE AND FILE INTEGRITY: NOT VERIFIED</div>
+    </article>
+  );
+}
+
+function GoogleMark() {
+  return <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M21.35 12.21c0-.68-.06-1.34-.18-1.97H12v3.73h5.24a4.48 4.48 0 0 1-1.95 2.94v2.41h3.16c1.85-1.7 2.9-4.2 2.9-7.11Z" /><path fill="#34A853" d="M12 21.75c2.63 0 4.84-.87 6.45-2.36l-3.16-2.41c-.87.58-1.98.93-3.29.93-2.53 0-4.67-1.71-5.43-4.01H3.31v2.49A9.75 9.75 0 0 0 12 21.75Z" /><path fill="#FBBC05" d="M6.57 13.9a5.86 5.86 0 0 1 0-3.78V7.63H3.31a9.75 9.75 0 0 0 0 8.75l3.26-2.48Z" /><path fill="#EA4335" d="M12 6.1c1.43 0 2.71.49 3.72 1.46l2.79-2.79A9.33 9.33 0 0 0 12 1.25a9.75 9.75 0 0 0-8.69 5.38l3.26 2.49C7.33 7.8 9.47 6.1 12 6.1Z" /></svg>;
+}
+
+function WindowsMark() {
+  return <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="currentColor" d="M4 9.2 20.2 7v15H4V9.2Zm18.3-2.5L44 4v18H22.3V6.7ZM4 24h16.2v15L4 36.8V24Zm18.3 0H44v18l-21.7-3.1V24Z" /></svg>;
+}
+
+function AppleMark() {
+  return <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="currentColor" d="M33.2 25.7c0-4.3 3.5-6.4 3.7-6.5-2-2.9-5.1-3.3-6.2-3.4-2.6-.3-5.1 1.6-6.4 1.6s-3.3-1.6-5.5-1.5c-2.8 0-5.4 1.7-6.8 4.2-2.9 5-.8 12.4 2 16.5 1.4 2 3 4.2 5.2 4.1 2.1-.1 2.9-1.3 5.5-1.3s3.3 1.3 5.5 1.2c2.3 0 3.7-2 5.1-4.1a18 18 0 0 0 2.3-4.8c-.1 0-4.4-1.7-4.4-6Zm-4.2-12.6c1.2-1.5 2-3.5 1.8-5.5-1.7.1-3.8 1.2-5 2.7-1.1 1.3-2.1 3.4-1.8 5.3 1.9.2 3.8-.9 5-2.5Z" /></svg>;
+}
+
+export default App;

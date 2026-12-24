@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <defs><radialGradient id="f"><stop stop-color="#362023"/><stop offset="1" stop-color="#050609"/></radialGradient></defs>
+  <path fill="url(#f)" d="M0 0h1200v630H0z"/>
+  <circle cx="900" cy="320" r="170" fill="none" stroke="#36bfff" stroke-opacity=".3" stroke-width="2"/>
+  <circle cx="900" cy="320" r="115" fill="none" stroke="#63dfff" stroke-width="5"/>
+  <circle cx="900" cy="320" r="61" fill="#53d8ff" fill-opacity=".14" stroke="#8decff" stroke-width="3"/>
+  <text x="100" y="285" fill="#f4f6fc" font-family="Arial,sans-serif" font-size="84" font-weight="700" letter-spacing="12">JARVIS X</text>
+  <text x="106" y="350" fill="#83a9c1" font-family="Arial,sans-serif" font-size="24" letter-spacing="5">PERSONAL INTERFACE · ONLINE</text>
+</svg>

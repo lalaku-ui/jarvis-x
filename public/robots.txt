@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://lalaku-ui.github.io/jarvis-x/sitemap.xml
