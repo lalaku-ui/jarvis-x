@@ -1,0 +1,22 @@
+Stockfish.js 19.0.2 — https://github.com/nmrugg/stockfish.js/tree/v19.0.2
+Copyright 2026 Chess.com, LLC and the Stockfish contributors. GPL v3.
+Unmodified stockfish-19-lite-single.js and .wasm from npm stockfish@19.0.2.
+The complete license is in res/Stockfish-GPL.txt.
+The matching source archive (git 6ab3d63f7fe06d609b113f1caff2eac039542843) and
+the Lite network nn-61e7af4bb97d.nnue by Chris Bao are included in sources/.
+To build the engine, unpack the included upstream source. Install its listed
+Emscripten and Node.js prerequisites, copy the matching network to src/,
+and run node build.js --lite --single-threaded in the extracted project.
+See upstream build.js --help and the included upstream README for details.
+
+chess.js 1.4.0 — https://github.com/jhlywa/chess.js
+Copyright 2025 Jeff Hlywa. BSD 2-Clause.
+res/chess.js uses the distribution's ES module body wrapped
+in an inline scope with a window.Chess export. See Chess-LICENSE.txt.
+
+
+Fenshot chess-tiles-v2.onnx, Sortino Labs S.R.L. — MIT. See res/Fenshot-LICENSE.txt.
+The custom CPU implementation in src/tiles.c uses the original weights.
+Opening index from Lichess chess-openings via chess-openings-graph 0.1.0.
+https://github.com/lichess-org/chess-openings
+5,478 positions, 8,058 moves. See res/OPENINGS-LICENSE.txt.
